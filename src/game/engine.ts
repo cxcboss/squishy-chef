@@ -10,14 +10,17 @@ import {
   type HudSnapshot,
   type KnifeId,
   type PlatedGarnish,
+  type PropId,
   type SaveData,
   type SlicePiece,
   type Tentacle,
   type Vec2,
 } from './types';
-import { clamp, randRange, undirectedAngleDiff } from './math';
+import { clamp, pointToSegmentDist, randRange, undirectedAngleDiff } from './math';
 import { pointInPolygon } from './polygon';
 import { FOOD_RECIPES, KNIFE_SKINS, pickNextFood } from './recipes';
+import { getStageConfig, type StageConfig } from './stages';
+import { createEmptyAdStats, MockRewardedAdService, type AdPlacement } from './ads';
 import {
   applyBladeIndent,
   applyJiggleImpulse,
@@ -25,6 +28,7 @@ import {
   createFoodEntities,
   resetEntityIds,
   resolvePieceCollisions,
+  stepHazardStalker,
   stepPiecePhysics,
   stepTentaclePhysics,
   trySlicePiece,
@@ -36,7 +40,23 @@ import { SoundEngine } from './audio';
 import { buildProceduralTextures, type ProceduralTextures } from './textures';
 import { GameRenderer } from './renderer';
 
-const SAVE_KEY = 'squishy_chef_save_v2';
+const SAVE_KEY = 'squishy_chef_save_v3';
+const MAX_REVIVES_PER_STAGE = 2;
+
+/** 适合作为金边 VIP 精准刀数订单的食材（清晰好数、不让人抓狂） */
+const VIP_ELIGIBLE_FOODS: readonly FoodId[] = [
+  'daifuku',
+  'onsen_egg',
+  'cheese_mochi',
+  'sakura_raindrop',
+  'strawberry_jelly',
+  'matcha_pudding',
+  'watermelon',
+  'salmon',
+  'tamago',
+  'shrimp',
+  'tofu',
+];
 
 interface ActivePointer {
   id: number;
@@ -47,6 +67,8 @@ interface ActivePointer {
   movedDist: number;
   lastTime: number;
   slicedAnything: boolean;
+  /** 本次按下是否已经敲击过冰壳（避免抬手再触发普通 poke） */
+  tappedIce: boolean;
 }
 
 interface QueuedSlash {
@@ -75,7 +97,12 @@ export function loadSaveData(): SaveData {
         bestScore: 0,
         bestDishes: 0,
         bestCombo: 0,
+        currentDay: 1,
+        bestDay: 1,
         totalSlices: 0,
+        // 新手首次开玩：每样救命道具白送 1 次免费体验，用完后看激励广告领取
+        props: { freeze: 1, slash: 1, fever: 1 },
+        adStats: createEmptyAdStats(),
         discoveredFoods: ['octopus'],
         settings: { ...DEFAULT_SETTINGS },
       };
@@ -85,7 +112,15 @@ export function loadSaveData(): SaveData {
       bestScore: parsed.bestScore ?? 0,
       bestDishes: parsed.bestDishes ?? 0,
       bestCombo: parsed.bestCombo ?? 0,
+      currentDay: Math.max(1, parsed.currentDay ?? 1),
+      bestDay: Math.max(1, parsed.bestDay ?? 1),
       totalSlices: parsed.totalSlices ?? 0,
+      props: {
+        freeze: parsed.props?.freeze ?? 1,
+        slash: parsed.props?.slash ?? 1,
+        fever: parsed.props?.fever ?? 1,
+      },
+      adStats: parsed.adStats ?? createEmptyAdStats(),
       discoveredFoods: Array.isArray(parsed.discoveredFoods)
         ? parsed.discoveredFoods
         : ['octopus'],
@@ -96,7 +131,11 @@ export function loadSaveData(): SaveData {
       bestScore: 0,
       bestDishes: 0,
       bestCombo: 0,
+      currentDay: 1,
+      bestDay: 1,
       totalSlices: 0,
+      props: { freeze: 1, slash: 1, fever: 1 },
+      adStats: createEmptyAdStats(),
       discoveredFoods: ['octopus'],
       settings: { ...DEFAULT_SETTINGS },
     };
@@ -120,7 +159,7 @@ export function getChefRank(score: number, dishes: number): { rank: string; badg
 }
 
 /**
- * 评定无虚线自由切割的特色刀工奖励（不束缚玩家，但切得好就给惊喜暴击！）
+ * 评定无虚线自由切割的特色刀工奖励
  */
 export function evaluateCraftBonus(
   recipeId: FoodId,
@@ -158,7 +197,10 @@ export function evaluateCraftBonus(
 }
 
 /**
- * 《弹弹主厨》主游戏引擎（无虚线自由切割 + 差异化物理反馈版）
+ * 《弹弹主厨》主游戏引擎
+ * - 营业闯关制（Day 1 → Day 5+）+ 禅意解压模式
+ * - 三大挑战机制：🧊 冰冻硬壳、👑 金边 VIP 精准刀数、🐡 贴身游走河豚 + 🔥 爆单高峰 + 压轴 BOSS
+ * - 三大救命道具（冰镇急冻 / 厨神一闪 / 狂热金刀）+ 临门一脚复活 + 开局金刀试用（接入 AdService）
  */
 export class SquishyChefEngine {
   private canvas: HTMLCanvasElement;
@@ -167,6 +209,7 @@ export class SquishyChefEngine {
   private effects = new EffectsManager();
   private textures: ProceduralTextures;
   public sound = new SoundEngine();
+  public ads: MockRewardedAdService;
 
   private viewW = 430;
   private viewH = 760;
@@ -182,7 +225,21 @@ export class SquishyChefEngine {
 
   private phase: GamePhase = 'title';
   private mode: GameMode = 'classic';
+  private stageConfig: StageConfig = getStageConfig(1);
+  private stageDishes = 0;
+  private stageSpawnedNormal = 0;
+  private bossSpawnedInStage = false;
+  private isRushHour = false;
+  private rushAnnounced = false;
+  private reviveUsed = 0;
+  private failStreak = 0;
+  private freezeTimer = 0;
+  private snowAccum = 0;
+  private adPending = false;
+  private lastDeflectAt = 0;
+
   private score = 0;
+  private stageStartScore = 0;
   private isNewBest = false;
   private dishes = 0;
   private slices = 0;
@@ -201,7 +258,6 @@ export class SquishyChefEngine {
   private lastSpawnedFood: FoodId | null = null;
   private nextFoodId: FoodId = 'octopus';
   private dishesSinceWipe = 0;
-  private nextBossAt: number = PHYSICS.bossEveryDishes;
   private hazardCooldown = 2;
 
   private pieces: SlicePiece[] = [];
@@ -243,6 +299,11 @@ export class SquishyChefEngine {
     this.onHudChange = onHudChange;
     this.textures = buildProceduralTextures();
     this.save = loadSaveData();
+    this.stageConfig = getStageConfig(this.save.currentDay);
+    this.ads = new MockRewardedAdService(this.save.adStats, (stats) => {
+      this.save.adStats = stats;
+      writeSaveData(this.save);
+    });
     this.applySettingsToSound();
 
     this.resize();
@@ -250,10 +311,18 @@ export class SquishyChefEngine {
     this.setupTitleScene();
     this.emitHud(true);
 
+    // 调试与自动化验证钩子
     (window as unknown as { __squishyChef?: unknown }).__squishyChef = {
       getState: () => ({
         phase: this.phase,
         mode: this.mode,
+        day: this.stageConfig.day,
+        stageDishes: this.stageDishes,
+        targetDishes: this.stageConfig.targetDishes,
+        isRushHour: this.isRushHour,
+        freezeTimer: this.freezeTimer,
+        reviveUsed: this.reviveUsed,
+        props: { ...this.save.props },
         score: this.score,
         dishes: this.dishes,
         slices: this.slices,
@@ -270,28 +339,60 @@ export class SquishyChefEngine {
           generation: p.generation,
           isMainBody: p.isMainBody,
           serving: p.serving,
-          topLagX: p.topLagX,
-          tipReveal: p.tipReveal,
+          removing: p.removing,
+          iceHp: p.iceHp,
+          isVip: p.isVip,
         })),
         tentacles: this.tentacles.length,
         oozePuddles: this.effects.oozePuddles.length,
         cheeseStrands: this.effects.cheeseStrands.length,
         inkBlots: this.effects.inkBlots.length,
-        wipeActive: this.effects.wipe.active,
+        megaSlashLife: this.effects.megaSlashLife,
         viewport: { scale: this.scale, offsetX: this.offsetX, offsetY: this.offsetY },
       }),
+      getAdStats: () => this.ads.getStats(),
+      setAdDuration: (ms: number) => {
+        this.ads.durationMs = ms;
+      },
       worldToClient: (wx: number, wy: number) => ({
         x: this.offsetX + wx * this.scale,
         y: this.offsetY + wy * this.scale,
       }),
-      spawnFood: (id: FoodId, x?: number, y?: number) => {
-        this.spawnDishNow(id, x, y, 0, 0, 12, 0);
+      startDay: (day: number) => {
+        this.startStage(day, false, false);
+      },
+      spawnFood: (
+        id: FoodId,
+        x?: number,
+        y?: number,
+        opts?: { iceHits?: number; isVip?: boolean; requiredCuts?: number; stalk?: boolean }
+      ) => {
+        this.spawnDishNow(id, x, y, 0, 0, 12, 0, opts);
+      },
+      setStageProgress: (done: number) => {
+        this.stageDishes = done;
+        this.stageSpawnedNormal = done;
+        this.checkRushHour();
+        this.hudDirty = true;
+        this.emitHud(true);
       },
       clearBoard: () => {
         this.resetWorldObjects();
         this.spawnTimer = 999;
       },
-      triggerFever: () => this.activateFever(),
+      setProps: (freeze: number, slash: number, fever: number) => {
+        this.save.props = { freeze, slash, fever };
+        this.emitHud(true);
+      },
+      triggerReviveModal: () => {
+        this.lives = 0;
+        this.phase = 'revive';
+        this.emitHud(true);
+      },
+      triggerStageClear: () => this.enterStageClear(),
+      triggerFever: () => this.activateFever(12),
+      triggerFreeze: () => this.applyFreeze(10),
+      triggerMegaSlash: () => this.applyMegaSlash(),
       triggerWipe: () => this.triggerManualWipe(),
       spawnInk: () => this.effects.spawnInkBlot(318, 535),
       triggerGameOver: () => this.enterGameOver(),
@@ -333,6 +434,15 @@ export class SquishyChefEngine {
     return this.phase;
   }
 
+  public selectDay(day: number): void {
+    const safe = clamp(Math.floor(day), 1, Math.max(1, this.save.bestDay));
+    this.save.currentDay = safe;
+    this.stageConfig = getStageConfig(safe);
+    writeSaveData(this.save);
+    this.sound.playClick();
+    this.emitHud(true);
+  }
+
   public updateSettings(patch: Partial<GameSettings>): void {
     this.save.settings = { ...this.save.settings, ...patch };
     this.applySettingsToSound();
@@ -354,10 +464,13 @@ export class SquishyChefEngine {
 
   public setupTitleScene(): void {
     this.phase = 'title';
+    this.stageConfig = getStageConfig(this.save.currentDay);
     this.sound.setMusicState(false, false);
     this.resetWorldObjects();
     this.feverActive = false;
     this.fever = 0;
+    this.freezeTimer = 0;
+    this.isRushHour = false;
     this.damageFlash = 0;
     this.trauma = 0;
 
@@ -385,19 +498,125 @@ export class SquishyChefEngine {
       finishDelay: 0,
       isBoss: false,
       isHazard: false,
+      isVip: false,
+      vipGraceTimer: 0,
+      hazardStalk: false,
       inkTimer: 999,
       pieceCount: 1,
     });
     this.emitHud(true);
   }
 
+  /**
+   * 启动营业闯关的指定天数（或禅意模式）
+   */
   public startNewGame(mode?: GameMode, keepDemoSlices = false): void {
     if (mode) this.mode = mode;
+    if (this.mode === 'zen') {
+      this.startZenMode(keepDemoSlices);
+      return;
+    }
+    this.score = 0;
+    this.dishes = 0;
+    this.slices = 0;
+    this.maxCombo = 0;
+    this.perfectCount = 0;
+    this.isNewBest = false;
+    this.startStage(this.save.currentDay, keepDemoSlices, false);
+  }
+
+  public startNextDay(): void {
+    const nextDay = this.stageConfig.day + 1;
+    this.save.currentDay = nextDay;
+    if (nextDay > this.save.bestDay) this.save.bestDay = nextDay;
+    writeSaveData(this.save);
+    this.failStreak = 0;
+    this.startStage(nextDay, false, false);
+  }
+
+  public retryCurrentDay(withStarterFever = false): void {
+    this.score = this.stageStartScore;
+    this.startStage(this.stageConfig.day, false, withStarterFever);
+  }
+
+  /**
+   * 失败后点击「免费试用狂热金刀重战」激励视频入口
+   */
+  public async requestStarterFeverRetry(): Promise<void> {
+    if (this.adPending) return;
     this.sound.unlock();
+    this.sound.playClick();
+    this.adPending = true;
+    const res = await this.ads.showRewardedAd('starter_fever', '开局试用【狂热金刀 10s】');
+    this.adPending = false;
+    if (res.rewarded) {
+      this.retryCurrentDay(true);
+    }
+  }
+
+  private startStage(day: number, keepDemoSlices: boolean, starterFever: boolean): void {
+    this.sound.unlock();
+    this.mode = 'classic';
+    this.phase = 'playing';
+    this.stageConfig = getStageConfig(day);
+    this.stageStartScore = this.score;
+    this.stageDishes = 0;
+    this.stageSpawnedNormal = 0;
+    this.bossSpawnedInStage = false;
+    this.isRushHour = false;
+    this.rushAnnounced = false;
+    this.reviveUsed = 0;
+    this.freezeTimer = 0;
+    this.combo = 0;
+    this.comboTimer = 0;
+    this.lives = PHYSICS.maxLives;
+    this.fever = 0;
+    this.feverActive = false;
+    this.feverTimer = 0;
+    this.dishesSinceWipe = 0;
+    this.hazardCooldown = day === 2 ? 1 : 2;
+    this.lastSpawnedFood = null;
+    this.damageFlash = 0;
+    this.garnishes.length = 0;
+
+    if (!keepDemoSlices) {
+      this.resetWorldObjects();
+      this.nextFoodId = this.pickStageFood(0);
+      this.spawnTimer = 0.25;
+    } else {
+      this.nextFoodId = this.pickStageFood(1);
+      this.spawnTimer = 0.5;
+      this.slices = 1;
+      this.score += 30;
+      this.combo = 1;
+      this.comboTimer = 2.4;
+    }
+
+    this.sound.setMusicState(true, false);
+    this.effects.spawnText(
+      WORLD.width * 0.5,
+      235,
+      `Day ${this.stageConfig.day} · ${this.stageConfig.title}`,
+      '#fff8e1',
+      24,
+      this.stageConfig.subtitle
+    );
+
+    if (starterFever) {
+      this.activateFever(10, '免费金刀已装备！');
+    }
+
+    this.emitHud(true);
+  }
+
+  private startZenMode(keepDemoSlices: boolean): void {
+    this.sound.unlock();
+    this.mode = 'zen';
     this.phase = 'playing';
     this.score = 0;
     this.isNewBest = false;
     this.dishes = 0;
+    this.stageDishes = 0;
     this.slices = 0;
     this.combo = 0;
     this.maxCombo = 0;
@@ -407,9 +626,9 @@ export class SquishyChefEngine {
     this.fever = 0;
     this.feverActive = false;
     this.feverTimer = 0;
+    this.freezeTimer = 0;
+    this.isRushHour = false;
     this.dishesSinceWipe = 0;
-    this.nextBossAt = PHYSICS.bossEveryDishes;
-    this.hazardCooldown = 3;
     this.lastSpawnedFood = null;
     this.damageFlash = 0;
     this.garnishes.length = 0;
@@ -419,7 +638,6 @@ export class SquishyChefEngine {
       this.nextFoodId = 'octopus';
       this.spawnTimer = 0.2;
     } else {
-      // 刚切完标题页大章鱼，第一道紧接着送爆浆溏心蛋，惊喜感爆棚！
       this.nextFoodId = 'onsen_egg';
       this.spawnTimer = 0.48;
       this.slices = 1;
@@ -427,9 +645,250 @@ export class SquishyChefEngine {
       this.combo = 1;
       this.comboTimer = 2.4;
     }
-
     this.sound.setMusicState(true, false);
     this.emitHud(true);
+  }
+
+  private pickStageFood(index: number): FoodId {
+    const scripted = this.stageConfig.scriptedFoods;
+    if (scripted && index < scripted.length) {
+      return scripted[index];
+    }
+    return pickNextFood(index + this.stageConfig.allowedUnlockDish, this.lastSpawnedFood);
+  }
+
+  /**
+   * 使用底部 3 大救命道具：有免费库存直接扣用，库存为 0 时触发激励视频广告！
+   */
+  public async useProp(propId: PropId): Promise<boolean> {
+    if (this.phase !== 'playing' || this.mode !== 'classic' || this.adPending) return false;
+    this.sound.unlock();
+
+    if (this.save.props[propId] > 0) {
+      this.save.props[propId]--;
+      writeSaveData(this.save);
+      this.executePropEffect(propId);
+      this.emitHud(true);
+      return true;
+    }
+
+    // 库存为 0 → 暂停游戏并调用 AdService 激励视频
+    const placementMap: Record<PropId, { placement: AdPlacement; title: string }> = {
+      freeze: { placement: 'prop_freeze', title: '领取【冰镇急冻 10s】' },
+      slash: { placement: 'prop_slash', title: '释放【厨神一闪清屏】' },
+      fever: { placement: 'prop_fever', title: '激活【狂热金刀 12s】' },
+    };
+    const meta = placementMap[propId];
+    this.adPending = true;
+    this.sound.playClick();
+    const prevPhase = this.phase;
+    this.phase = 'paused';
+    this.sound.setMusicState(false, false);
+
+    const res = await this.ads.showRewardedAd(meta.placement, meta.title);
+    this.adPending = false;
+    this.phase = prevPhase;
+    this.lastFrameMs = performance.now();
+    this.sound.setMusicState(true, this.feverActive);
+
+    if (res.rewarded) {
+      this.executePropEffect(propId);
+      this.emitHud(true);
+      return true;
+    }
+    this.emitHud(true);
+    return false;
+  }
+
+  private executePropEffect(propId: PropId): void {
+    if (propId === 'freeze') this.applyFreeze(10);
+    else if (propId === 'slash') this.applyMegaSlash();
+    else if (propId === 'fever') this.activateFever(12, '金刀无敌 · 一刀破冰!');
+  }
+
+  /** ❄️ 道具 1：冰镇急冻（暂停倒计时 + 河豚与章鱼定身） */
+  private applyFreeze(seconds: number): void {
+    this.freezeTimer = Math.max(this.freezeTimer, seconds);
+    this.sound.playFreezeCast();
+    this.sound.vibrate([12, 24, 16]);
+    for (const p of this.pieces) {
+      const r = FOOD_RECIPES[p.recipeId];
+      if (r.isHazard) {
+        p.vx *= 0.1;
+        p.vy *= 0.1;
+      }
+    }
+    this.effects.spawnText(
+      WORLD.width * 0.5,
+      214,
+      `❄️ 冰镇急冻 ${Math.round(seconds)}s!`,
+      '#90e0ef',
+      24,
+      '倒计时暂停 · 河豚定身'
+    );
+    this.hudDirty = true;
+  }
+
+  /** ⚡ 道具 2：厨神一闪（全屏斩击，完美出餐全部普通菜 + 弹飞河豚 + 擦净黑墨液洼 + 重创 BOSS） */
+  private applyMegaSlash(): void {
+    this.sound.playMegaSlash();
+    this.sound.vibrate([22, 20, 35]);
+    this.effects.triggerMegaSlash();
+    this.effects.clearStains();
+    this.effects.inkBlots.length = 0;
+    this.effects.oozePuddles.length = 0;
+    this.addTrauma(0.68);
+    this.triggerHitStop(0.065);
+
+    let clearedNormal = 0;
+    let clearedHazards = 0;
+    let totalServeBonus = 0;
+
+    for (const g of Array.from(this.groups.values())) {
+      if (g.state !== 'active' && g.state !== 'finishing') continue;
+
+      if (g.isHazard) {
+        clearedHazards++;
+        g.state = 'disarmed';
+        for (const p of this.pieces) {
+          if (p.groupId === g.id) {
+            this.effects.spawnBombBurst(p.x, p.y, true);
+            p.removing = true;
+            p.vz = 260;
+          }
+        }
+        this.addScore(100);
+        continue;
+      }
+
+      if (g.isBoss) {
+        // 对 BOSS 造成 4 刀重创并震断 3 条触手！
+        let cutT = 0;
+        for (const t of this.tentacles) {
+          if (t.groupId === g.id && !t.detached && cutT < 3) {
+            t.detached = true;
+            t.cutStart = true;
+            t.vz = 220;
+            cutT++;
+          }
+        }
+        const host = this.pieces.find((p) => p.groupId === g.id && p.isMainBody);
+        if (host) {
+          host.mood = 'ouch';
+          host.moodTimer = 0.9;
+          host.flash = 1;
+          applyRadialBounce(host, 1.0);
+          this.effects.spawnSliceBurst(host.x, host.y, -0.5, 110, '#ff6996', '#ffd1e0', {
+            craftBonus: true,
+            intensity: 1.4,
+          });
+        }
+        g.cutsDone += 4;
+        this.slices += 4;
+        this.addScore(220);
+        if (g.cutsDone >= g.requiredCuts) {
+          g.state = 'finishing';
+          g.finishDelay = 0.55;
+        }
+        continue;
+      }
+
+      // 普通 & VIP 食材：破冰 + 爆汁 + 完美上菜！
+      clearedNormal++;
+      for (const p of this.pieces) {
+        if (p.groupId === g.id) {
+          if (p.iceHp > 0) {
+            this.effects.spawnIceHit(p.x, p.y, true);
+            p.iceHp = 0;
+          }
+          const r = FOOD_RECIPES[p.recipeId];
+          this.effects.spawnSliceBurst(p.x, p.y, -0.55, 84, r.palette.juice, r.palette.juiceLight, {
+            craftBonus: true,
+            intensity: 0.9,
+          });
+        }
+      }
+      g.cutsDone = g.requiredCuts;
+      g.craftBonusCount++;
+      this.slices += 2;
+      totalServeBonus += this.serveGroup(g, true, true);
+    }
+
+    if (totalServeBonus > 0) {
+      this.effects.spawnText(
+        WORLD.servePlate.x - 8,
+        WORLD.servePlate.y + 38,
+        `清场出餐 +${totalServeBonus}`,
+        '#b2f2bb',
+        18
+      );
+    }
+
+    const sub =
+      clearedNormal > 0 || clearedHazards > 0
+        ? `秒出 ${clearedNormal} 盘${clearedHazards > 0 ? ` · 弹飞 ${clearedHazards} 河豚` : ''}`
+        : '全板洁净 · 强力震慑!';
+    this.effects.spawnText(WORLD.width * 0.5, 250, '⚡ 厨神一闪!', '#ffe066', 29, sub);
+    this.hudDirty = true;
+  }
+
+  /**
+   * 临门一脚复活（看激励视频 → 恢复 2 颗心 + 清炸弹黑墨 + 补满耐心 + 3.5s 冰镇保护！）
+   */
+  public async requestRevive(): Promise<void> {
+    if (this.phase !== 'revive' || this.adPending) return;
+    this.sound.unlock();
+    this.sound.playClick();
+    this.adPending = true;
+
+    const remain = Math.max(1, this.stageConfig.targetDishes - this.stageDishes);
+    const res = await this.ads.showRewardedAd('revive', `续命冲刺（仅差 ${remain} 单）`);
+    this.adPending = false;
+
+    if (!res.rewarded) return;
+
+    this.reviveUsed++;
+    this.lives = 2;
+    this.phase = 'playing';
+    this.lastFrameMs = performance.now();
+    this.damageFlash = 0;
+    this.effects.inkBlots.length = 0;
+
+    // 立即清除全部河豚炸弹（避免刚复活留残影误导玩家），并将活跃食材耐心拉满，BOSS 加 8.5 秒！
+    const clearedHazardIds = new Set<number>();
+    for (const g of this.groups.values()) {
+      if (g.isHazard && g.state === 'active') {
+        g.state = 'disarmed';
+        clearedHazardIds.add(g.id);
+      } else if (g.state === 'active') {
+        g.patience = g.isBoss
+          ? Math.min(g.maxPatience + 4, g.patience + 8.5)
+          : g.maxPatience;
+      }
+    }
+    if (clearedHazardIds.size > 0) {
+      this.pieces = this.pieces.filter((p) => {
+        if (clearedHazardIds.has(p.groupId)) {
+          this.effects.spawnBombBurst(p.x, p.y, true);
+          return false;
+        }
+        return true;
+      });
+    }
+
+    this.freezeTimer = Math.max(this.freezeTimer, 3.5);
+    this.sound.playFeverStart();
+    this.sound.setMusicState(true, this.feverActive);
+    this.effects.spawnConfetti(WORLD.width * 0.5, 340, 28);
+    this.effects.spawnText(WORLD.width * 0.5, 250, '❤️ 满血复活!', '#ffe066', 28, '已清炸弹 · 3.5s 冰镇保护');
+    this.emitHud(true);
+  }
+
+  public declineRevive(): void {
+    if (this.phase !== 'revive') return;
+    this.sound.playClick();
+    this.failStreak++;
+    this.enterGameOver();
   }
 
   public pauseGame(): void {
@@ -518,6 +977,10 @@ export class SquishyChefEngine {
         // 忽略合成事件 capture 失败
       }
       const w = this.clientToWorld(e.clientX, e.clientY);
+
+      // 🧊 敲冰在 pointerdown 立刻响应，手机连点“哒哒哒”三下破冰零延迟！
+      const tappedIce = this.phase === 'playing' ? this.tryTapIceAt(w.x, w.y) : false;
+
       this.pointers.set(e.pointerId, {
         id: e.pointerId,
         x: w.x,
@@ -527,6 +990,7 @@ export class SquishyChefEngine {
         movedDist: 0,
         lastTime: performance.now(),
         slicedAnything: false,
+        tappedIce,
       });
       this.hoverWorld = w;
       this.activeBlade.x = w.x;
@@ -565,11 +1029,9 @@ export class SquishyChefEngine {
 
       if (speed > 760) {
         this.sound.playWhoosh(speed);
-        // 高速甩刀会轻轻甩掉刀面残留汁水
         this.activeBlade.stainAlpha = Math.max(0, this.activeBlade.stainAlpha - dt * 1.4);
       }
 
-      // 擦除章鱼墨汁 & 搅动流心蛋黄液洼涟漪！
       if (this.effects.rubInkAt(w.x, w.y)) {
         this.addScore(15);
       }
@@ -587,7 +1049,7 @@ export class SquishyChefEngine {
       }
 
       for (const piece of this.pieces) {
-        if (!piece.serving && !piece.removing) {
+        if (!piece.serving && !piece.removing && piece.iceHp <= 0) {
           applyBladeIndent(piece, w.x, w.y, dx / dt, dy / dt);
         }
       }
@@ -600,7 +1062,12 @@ export class SquishyChefEngine {
     const endPointer = (e: PointerEvent) => {
       const p = this.pointers.get(e.pointerId);
       if (p) {
-        if (!p.slicedAnything && p.movedDist < 14 && (this.phase === 'playing' || this.phase === 'title')) {
+        if (
+          !p.slicedAnything &&
+          !p.tappedIce &&
+          p.movedDist < 14 &&
+          (this.phase === 'playing' || this.phase === 'title')
+        ) {
           this.handlePoke(p.x, p.y);
         }
         this.pointers.delete(e.pointerId);
@@ -616,9 +1083,44 @@ export class SquishyChefEngine {
     window.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' || e.key === 'p' || e.key === 'P') {
         if (this.phase === 'playing') this.pauseGame();
-        else if (this.phase === 'paused') this.resumeGame();
+        else if (this.phase === 'paused' && !this.adPending) this.resumeGame();
       }
     });
+  }
+
+  /**
+   * 🧊 轻点/连点敲碎冰冻硬壳（立即在 pointerdown 触发，带宽松触控热区）
+   */
+  private tryTapIceAt(wx: number, wy: number): boolean {
+    for (let i = this.pieces.length - 1; i >= 0; i--) {
+      const piece = this.pieces[i];
+      if (piece.iceHp <= 0 || piece.serving || piece.removing) continue;
+      const d = Math.hypot(wx - piece.x, wy - piece.y);
+      if (d > piece.boundRadius + 20) continue;
+
+      piece.iceHp--;
+      piece.iceFlash = 1;
+      piece.vz = Math.max(piece.vz, 95);
+      applyRadialBounce(piece, 0.55);
+
+      if (piece.iceHp <= 0) {
+        this.effects.spawnIceHit(piece.x, piece.y, true);
+        this.effects.spawnText(piece.x, piece.y - 30, '破冰! +25', '#90e0ef', 21);
+        this.sound.playIceShatter();
+        this.sound.vibrate(16);
+        this.addTrauma(0.28);
+        this.addScore(25);
+        piece.cutCooldown = 0.04;
+      } else {
+        this.effects.spawnIceHit(wx, wy, false);
+        this.sound.playIceClink(false);
+        this.sound.vibrate(8);
+        this.addTrauma(0.14);
+      }
+      this.hudDirty = true;
+      return true;
+    }
+    return false;
   }
 
   public resize(): void {
@@ -636,7 +1138,7 @@ export class SquishyChefEngine {
     this.scale = Math.min(w / WORLD.width, h / WORLD.height);
     this.offsetX = (w - WORLD.width * this.scale) * 0.5;
     const extraH = h - WORLD.height * this.scale;
-    this.offsetY = extraH > 40 ? extraH * 0.36 : extraH * 0.5;
+    this.offsetY = extraH > 40 ? extraH * 0.34 : extraH * 0.5;
   }
 
   private clientToWorld(clientX: number, clientY: number): Vec2 {
@@ -695,7 +1197,7 @@ export class SquishyChefEngine {
   }
 
   private updateFrame(frameDt: number): void {
-    if (this.phase === 'paused') return;
+    if (this.phase === 'paused' || this.phase === 'revive' || this.phase === 'stageclear') return;
 
     this.trauma = Math.max(0, this.trauma - frameDt * 2.4);
     this.shakeClock += frameDt * 38;
@@ -733,7 +1235,8 @@ export class SquishyChefEngine {
     this.lastHudPush += frameDt;
     if (
       this.hudDirty ||
-      (this.phase === 'playing' && (this.feverActive || this.hasActiveBoss()) && this.lastHudPush >= 0.08)
+      (this.phase === 'playing' &&
+        (this.feverActive || this.freezeTimer > 0 || this.hasActiveBoss() || this.lastHudPush >= 0.2))
     ) {
       this.emitHud(false);
     }
@@ -742,8 +1245,17 @@ export class SquishyChefEngine {
   private stepSimulation(dt: number): void {
     this.simTime += dt;
     const snappedCheese = this.effects.update(dt, this.pieces);
-    if (snappedCheese) {
-      this.sound.playCheeseSnap();
+    if (snappedCheese) this.sound.playCheeseSnap();
+
+    // ❄️ 冰镇急冻倒计时与飘雪
+    const isFrozen = this.freezeTimer > 0;
+    if (isFrozen && this.phase === 'playing') {
+      this.freezeTimer = Math.max(0, this.freezeTimer - dt);
+      this.snowAccum += dt;
+      if (this.snowAccum >= 0.16) {
+        this.snowAccum = 0;
+        this.effects.spawnSnowflake();
+      }
     }
 
     for (let i = this.hands.length - 1; i >= 0; i--) {
@@ -753,12 +1265,9 @@ export class SquishyChefEngine {
         hand.released = true;
         this.releaseFoodFromHand(hand);
       }
-      if (hand.progress >= 1) {
-        this.hands.splice(i, 1);
-      }
+      if (hand.progress >= 1) this.hands.splice(i, 1);
     }
 
-    // 抹布扫过时轻推食材产生 Q 弹顶部摇摆！
     if (this.effects.wipe.active) {
       const sweepX = WORLD.board.x + this.effects.wipe.lastClearedX;
       for (const p of this.pieces) {
@@ -770,6 +1279,12 @@ export class SquishyChefEngine {
 
     for (let i = this.pieces.length - 1; i >= 0; i--) {
       const piece = this.pieces[i];
+      const group = this.groups.get(piece.groupId);
+      // 🐡 贴身游走河豚 AI（急冻或 FEVER 时不追击）
+      if (group?.isHazard && group.hazardStalk && !this.feverActive && this.phase === 'playing') {
+        stepHazardStalker(piece, this.pieces, dt, this.simTime, isFrozen);
+      }
+
       const bounce = stepPiecePhysics(piece, dt, this.simTime);
       if (bounce > 0.34 && piece.generation <= 1) {
         this.sound.playBounce(bounce * 0.72, piece.stiffness < 175);
@@ -796,9 +1311,7 @@ export class SquishyChefEngine {
 
     const hostMap = new Map<number, SlicePiece>();
     for (const p of this.pieces) {
-      if (p.isMainBody && !p.serving && !p.removing) {
-        hostMap.set(p.groupId, p);
-      }
+      if (p.isMainBody && !p.serving && !p.removing) hostMap.set(p.groupId, p);
     }
     for (let i = this.tentacles.length - 1; i >= 0; i--) {
       const t = this.tentacles[i];
@@ -807,7 +1320,8 @@ export class SquishyChefEngine {
         t.detached = true;
         t.cutStart = true;
       }
-      stepTentaclePhysics(t, host, dt, this.simTime, this.hoverWorld);
+      // 急冻状态下触手极慢冻僵
+      stepTentaclePhysics(t, host, isFrozen && !t.serving ? dt * 0.12 : dt, this.simTime, this.hoverWorld);
       if ((t.serving && t.serveT >= 1) || t.alpha <= 0.02) {
         this.tentacles.splice(i, 1);
       }
@@ -836,21 +1350,22 @@ export class SquishyChefEngine {
 
     for (const [gid, g] of this.groups.entries()) {
       if (g.state === 'finishing') {
+        if (g.vipGraceTimer > 0) g.vipGraceTimer = Math.max(0, g.vipGraceTimer - dt);
         g.finishDelay -= dt;
         if (g.finishDelay <= 0) {
           this.serveGroup(g, true);
         }
       } else if (g.state === 'active') {
-        if (this.mode === 'classic') {
+        if (this.mode === 'classic' && !isFrozen) {
           const speedFactor = this.feverActive && !g.isBoss ? 0.5 : 1;
           g.patience -= dt * speedFactor;
 
           const recipe = FOOD_RECIPES[g.recipeId];
-          if (recipe.isOctopus && g.cutsDone < g.requiredCuts) {
+          const host = hostMap.get(gid);
+          if (recipe.isOctopus && (!host || host.iceHp <= 0) && g.cutsDone < g.requiredCuts) {
             g.inkTimer -= dt;
             if (g.inkTimer <= 0) {
-              g.inkTimer = g.isBoss ? 6.5 : 8.5;
-              const host = hostMap.get(gid);
+              g.inkTimer = g.isBoss ? 5.6 : 7.8;
               if (host) {
                 const ang = randRange(0, Math.PI * 2);
                 const dist = randRange(66, 108);
@@ -867,6 +1382,8 @@ export class SquishyChefEngine {
               this.addScore(20);
             } else if (g.isBoss) {
               this.dismissGroup(g, '章鱼王溜走了!', '#ff8787');
+              // BOSS 溜走扣心；若玩家复活，允许重新召唤 BOSS
+              this.bossSpawnedInStage = false;
               this.loseLife();
             } else {
               this.dismissGroup(g, '超时漏单!', '#ff8787');
@@ -882,72 +1399,133 @@ export class SquishyChefEngine {
       }
     }
 
-    this.stepSpawner(dt);
+    if (this.phase === 'playing') {
+      this.stepSpawner(dt);
+    }
+  }
+
+  private checkRushHour(): void {
+    if (this.mode !== 'classic' || this.stageConfig.rushThresholdRatio <= 0) return;
+    const normalTarget = this.stageConfig.hasBoss
+      ? this.stageConfig.targetDishes - 1
+      : this.stageConfig.targetDishes;
+    const remainRatio = Math.max(0, normalTarget - this.stageDishes) / Math.max(1, normalTarget);
+    if (!this.isRushHour && remainRatio <= this.stageConfig.rushThresholdRatio && this.stageDishes < normalTarget) {
+      this.isRushHour = true;
+      if (!this.rushAnnounced) {
+        this.rushAnnounced = true;
+        this.effects.spawnText(WORLD.width * 0.5, 224, '🔥 爆单高峰!', '#ff9f43', 27, '最后冲刺 · 注意河豚');
+        this.sound.playServeBell(true);
+      }
+    }
   }
 
   private stepSpawner(dt: number): void {
     const activeGroups = Array.from(this.groups.values()).filter(
       (g) => g.state === 'active' || g.state === 'entering'
     );
-    const activeNormal = activeGroups.filter((g) => !g.isHazard);
+    const activeNormal = activeGroups.filter((g) => !g.isHazard && !g.isBoss);
+    const activeHazards = activeGroups.filter((g) => g.isHazard);
     const hasBoss = activeGroups.some((g) => g.isBoss);
-    const pendingHands = this.hands.length;
+    const pendingNormalHands = this.hands.filter((h) => h.recipeId !== 'puffer_bomb').length;
 
     if (hasBoss) return;
 
-    if (
-      this.mode === 'classic' &&
-      this.dishes >= this.nextBossAt &&
-      activeNormal.length === 0 &&
-      pendingHands === 0
-    ) {
-      this.nextBossAt += PHYSICS.bossEveryDishes;
-      this.spawnDishWithHand('boss_octopus');
-      this.effects.spawnText(WORLD.width * 0.5, 224, '👑 章鱼王驾到！', '#ffe066', 26, '限时狂切回血');
-      this.sound.playFeverStart();
+    if (this.mode === 'classic') {
+      const normalTarget = this.stageConfig.hasBoss
+        ? this.stageConfig.targetDishes - 1
+        : this.stageConfig.targetDishes;
+
+      // 普通订单已全部完成
+      if (this.stageDishes >= normalTarget) {
+        if (this.stageConfig.hasBoss && !this.bossSpawnedInStage && activeNormal.length === 0 && pendingNormalHands === 0) {
+          this.bossSpawnedInStage = true;
+          this.spawnDishWithHand('boss_octopus');
+          this.effects.spawnText(
+            WORLD.width * 0.5,
+            224,
+            '👑 压轴章鱼王！',
+            '#ffe066',
+            26,
+            `限时狂切 ${this.stageConfig.bossCuts} 刀`
+          );
+          this.sound.playFeverStart();
+          // Day 4+ 章鱼王登场时顺便放 1 只游走河豚干扰！
+          if (this.stageConfig.day >= 4 && activeHazards.length === 0) {
+            this.spawnDishWithHand('puffer_bomb');
+          }
+        }
+        return;
+      }
+
+      // 在途+已出餐已够目标数时不再多递普通菜
+      const inflightCount =
+        this.stageDishes +
+        activeNormal.length +
+        Array.from(this.groups.values()).filter((g) => g.state === 'finishing' && !g.isHazard && !g.isBoss)
+          .length +
+        pendingNormalHands;
+      if (inflightCount >= normalTarget) return;
+
+      const maxConcurrent = this.isRushHour
+        ? Math.min(3, this.stageConfig.maxConcurrent + 1)
+        : this.feverActive
+          ? 3
+          : this.stageConfig.day === 1 && this.stageDishes < 2
+            ? 1
+            : this.stageConfig.maxConcurrent;
+
+      if (activeNormal.length + pendingNormalHands >= maxConcurrent) return;
+
+      this.spawnTimer -= dt;
+      if (activeNormal.length === 0 && pendingNormalHands === 0 && this.spawnTimer > 0.28) {
+        this.spawnTimer = 0.28;
+      }
+
+      if (this.spawnTimer <= 0) {
+        const idToSpawn = this.nextFoodId;
+        this.lastSpawnedFood = idToSpawn;
+        this.stageSpawnedNormal++;
+        this.nextFoodId = this.pickStageFood(this.stageSpawnedNormal);
+        this.spawnDishWithHand(idToSpawn);
+
+        // 游走河豚调度
+        if (this.stageConfig.maxHazards > 0) {
+          this.hazardCooldown--;
+          const chance = this.isRushHour
+            ? Math.min(0.95, this.stageConfig.hazardChance + 0.18)
+            : this.stageConfig.hazardChance;
+          if (
+            this.hazardCooldown <= 0 &&
+            activeHazards.length < this.stageConfig.maxHazards &&
+            Math.random() < chance
+          ) {
+            this.hazardCooldown = this.isRushHour ? 1 : 2;
+            this.spawnDishWithHand('puffer_bomb');
+          }
+        }
+
+        this.spawnTimer = this.feverActive
+          ? this.stageConfig.spawnInterval * 0.68
+          : this.isRushHour
+            ? this.stageConfig.spawnInterval * 0.72
+            : this.stageConfig.spawnInterval;
+      }
       return;
     }
 
-    const maxConcurrent =
-      this.mode === 'zen'
-        ? 2
-        : this.feverActive
-          ? 3
-          : this.dishes < 3
-            ? 1
-            : this.dishes < 10
-              ? 2
-              : 3;
-
-    if (activeNormal.length + pendingHands >= maxConcurrent) return;
-
+    // 禅意解压模式（舒缓无限）
+    if (activeNormal.length + pendingNormalHands >= 2) return;
     this.spawnTimer -= dt;
-    if (activeNormal.length === 0 && pendingHands === 0 && this.spawnTimer > 0.28) {
+    if (activeNormal.length === 0 && pendingNormalHands === 0 && this.spawnTimer > 0.28) {
       this.spawnTimer = 0.28;
     }
-
     if (this.spawnTimer <= 0) {
       const idToSpawn = this.nextFoodId;
       this.lastSpawnedFood = idToSpawn;
       this.nextFoodId = pickNextFood(this.dishes + 1, this.lastSpawnedFood);
       this.spawnDishWithHand(idToSpawn);
-
-      if (this.mode === 'classic' && this.dishes >= 4) {
-        this.hazardCooldown--;
-        const hasHazard = activeGroups.some((g) => g.isHazard);
-        if (this.hazardCooldown <= 0 && !hasHazard && Math.random() < 0.48) {
-          this.hazardCooldown = Math.max(2, 4 - Math.floor(this.dishes / 12));
-          this.spawnDishWithHand('puffer_bomb');
-        }
-      }
-
-      const baseInterval =
-        this.mode === 'zen'
-          ? 1.9
-          : this.feverActive
-            ? 0.98
-            : Math.max(1.25, 2.55 - this.dishes * 0.065);
-      this.spawnTimer = baseInterval;
+      this.spawnTimer = 1.9;
     }
   }
 
@@ -962,7 +1540,7 @@ export class SquishyChefEngine {
     for (let attempt = 0; attempt < 12; attempt++) {
       const cand = {
         x: randRange(WORLD.board.x + 92, WORLD.board.x + WORLD.board.w - 92),
-        y: randRange(WORLD.board.y + 102, WORLD.board.y + WORLD.board.h - 115),
+        y: randRange(WORLD.board.y + 102, WORLD.board.y + WORLD.board.h - 118),
       };
       let minD = 9999;
       for (const p of this.pieces) {
@@ -994,7 +1572,7 @@ export class SquishyChefEngine {
       targetX: target.x,
       targetY: target.y,
       progress: 0,
-      duration: recipe.isBoss ? 0.62 : 0.48,
+      duration: recipe.isBoss ? 0.62 : 0.46,
       released: false,
       recipeId,
     });
@@ -1021,12 +1599,52 @@ export class SquishyChefEngine {
     vx = 0,
     vy = 0,
     z = 42,
-    vz = 110
+    vz = 110,
+    override?: { iceHits?: number; isVip?: boolean; requiredCuts?: number; stalk?: boolean }
   ): void {
     const recipe = FOOD_RECIPES[recipeId];
     const spot =
       x !== undefined && y !== undefined ? { x, y } : this.pickFreeBoardSpot(recipe.isBoss ?? false);
     const gid = this.nextGroupId++;
+
+    // 按当前关卡决定是否附带 🧊 冰冻硬壳 或 👑 VIP 精准刀数
+    let iceHits = override?.iceHits ?? 0;
+    let isVip = override?.isVip ?? false;
+    if (
+      override === undefined &&
+      this.mode === 'classic' &&
+      !recipe.isBoss &&
+      !recipe.isHazard
+    ) {
+      const rushBoost = this.isRushHour ? 0.14 : 0;
+      const canVip = VIP_ELIGIBLE_FOODS.includes(recipeId);
+      // Day 2 第 2 单保底体验一次冰冻硬壳，Day 3 第 2 单保底体验一次 VIP 精准单
+      if (this.stageConfig.day === 2 && this.stageSpawnedNormal === 2) {
+        iceHits = this.stageConfig.iceHits;
+      } else if (this.stageConfig.day === 3 && this.stageSpawnedNormal === 2 && canVip) {
+        isVip = true;
+      } else {
+        if (Math.random() < this.stageConfig.iceChance + rushBoost) {
+          iceHits = this.stageConfig.iceHits;
+        }
+        // Day 4+ 才允许冰冻 + VIP 双重叠加，前期错开保证清晰好上手
+        const allowBoth = this.stageConfig.day >= 4;
+        if (canVip && (allowBoth || iceHits === 0) && Math.random() < this.stageConfig.vipChance + rushBoost * 0.6) {
+          isVip = true;
+        }
+      }
+    }
+
+    // VIP 订单刀数清晰好数（1 刀或 2 刀）
+    const requiredCuts =
+      override?.requiredCuts ??
+      (recipe.isBoss
+        ? this.stageConfig.bossCuts || recipe.requiredCuts
+        : isVip
+          ? recipe.requiredCuts === 1 || recipeId === 'daifuku'
+            ? 1
+            : 2
+          : recipe.requiredCuts);
 
     const { piece, tentacles } = createFoodEntities(recipeId, gid, spot.x, spot.y, {
       vx,
@@ -1034,21 +1652,28 @@ export class SquishyChefEngine {
       z,
       vz,
       angle: recipe.isBoss || recipe.id === 'shrimp' ? randRange(-0.12, 0.12) : randRange(-0.22, 0.22),
+      iceHits,
+      isVip,
     });
 
-    // 只有高空抛落时才施加落地前初始形变；静止放置时保持圆润饱满
     if (z > 20) applyRadialBounce(piece, 0.36);
     this.pieces.push(piece);
     this.tentacles.push(...tentacles);
 
-    const patienceScale = recipe.isBoss || recipe.isHazard ? 1 : Math.max(0.68, 1 - this.dishes * 0.015);
-    const maxPatience = this.mode === 'zen' ? 9999 : recipe.patience * patienceScale;
+    const maxPatience =
+      this.mode === 'zen'
+        ? 9999
+        : recipe.isBoss
+          ? this.stageConfig.bossPatience || recipe.patience
+          : recipe.isHazard
+            ? recipe.patience
+            : recipe.patience * this.stageConfig.patienceScale + (iceHits > 0 ? 1.8 : 0);
 
     this.groups.set(gid, {
       id: gid,
       recipeId,
       cutsDone: 0,
-      requiredCuts: recipe.requiredCuts,
+      requiredCuts,
       craftBonusCount: 0,
       cutAngles: [],
       patience: maxPatience,
@@ -1057,7 +1682,10 @@ export class SquishyChefEngine {
       finishDelay: 0,
       isBoss: recipe.isBoss ?? false,
       isHazard: recipe.isHazard ?? false,
-      inkTimer: recipe.isBoss ? 5.2 : 6.8,
+      isVip,
+      vipGraceTimer: 0,
+      hazardStalk: override?.stalk ?? (recipe.isHazard ? this.stageConfig.hazardStalk : false),
+      inkTimer: recipe.isBoss ? 4.8 : 6.6,
       pieceCount: 1,
     });
 
@@ -1090,10 +1718,45 @@ export class SquishyChefEngine {
     let lastHitPos: Vec2 = b;
     let demoHeadSliced = false;
 
-    // 1. 章鱼触手精准分段切断
+    // 0. 🧊 检测滑切撞上冰冻硬壳：FEVER 金刀直接一刀碎冰！普通刀清脆弹刀提示！
+    for (const piece of this.pieces) {
+      if (piece.iceHp <= 0 || piece.serving || piece.removing) continue;
+      const proj = pointToSegmentDist(piece.x, piece.y, a.x, a.y, b.x, b.y);
+      if (proj.dist > piece.boundRadius * 0.92) continue;
+
+      if (this.feverActive) {
+        piece.iceHp = 0;
+        this.effects.spawnIceHit(piece.x, piece.y, true);
+        this.effects.spawnText(piece.x, piece.y - 34, '金刀破冰!', '#ffe066', 20);
+        this.sound.playIceShatter();
+        this.addScore(35);
+      } else {
+        if (ptr) ptr.slicedAnything = true;
+        if (this.simTime - this.lastDeflectAt > 0.22) {
+          this.lastDeflectAt = this.simTime;
+          piece.iceFlash = 1;
+          const dx = piece.x - proj.cx;
+          const dy = piece.y - proj.cy;
+          const dl = Math.hypot(dx, dy) || 1;
+          piece.vx += (dx / dl) * 90;
+          piece.vy += (dy / dl) * 90;
+          applyRadialBounce(piece, 0.4);
+          this.effects.spawnIceHit(proj.cx, proj.cy, false);
+          this.effects.spawnText(piece.x, piece.y - 38, '先点敲破冰!', '#90e0ef', 17);
+          this.sound.playIceClink(true);
+          this.sound.vibrate(10);
+          this.addTrauma(0.16);
+        }
+      }
+    }
+
+    // 1. 章鱼触手精准分段切断（被冰封的章鱼不能切触手）
     const newTentacles: Tentacle[] = [];
     for (let i = this.tentacles.length - 1; i >= 0; i--) {
       const t = this.tentacles[i];
+      const host = this.pieces.find((p) => p.groupId === t.groupId && p.isMainBody);
+      if (!t.detached && host && host.iceHp > 0) continue;
+
       const res = trySliceTentacle(t, a, b);
       if (!res) continue;
 
@@ -1105,7 +1768,6 @@ export class SquishyChefEngine {
 
       const group = this.groups.get(t.groupId);
       const recipe = FOOD_RECIPES[group?.recipeId ?? 'octopus'];
-      const host = this.pieces.find((p) => p.groupId === t.groupId && p.isMainBody);
 
       if (host) {
         host.mood = 'ouch';
@@ -1146,7 +1808,7 @@ export class SquishyChefEngine {
     }
     this.tentacles.push(...newTentacles);
 
-    // 2. 软体多边形任意切割 + 6 类差异化切割效果！
+    // 2. 软体多边形任意切割 + VIP 过切判定 + 6 类差异化切割效果
     let titleTextSpawned = false;
     const addedPieces: SlicePiece[] = [];
     for (let i = this.pieces.length - 1; i >= 0; i--) {
@@ -1163,11 +1825,22 @@ export class SquishyChefEngine {
         continue;
       }
 
-      if (piece.isTitleDemo) {
-        demoHeadSliced = true;
+      const group = this.groups.get(piece.groupId);
+
+      // 👑 金边 VIP 精准单过切判定（切够后另起一刀切碎 → 作废扣心；FEVER 金刀豁免！）
+      if (this.phase === 'playing' && group && group.isVip && group.state === 'finishing') {
+        if (group.vipGraceTimer > 0) continue; // 同一刀尾端防误判保护
+        if (this.feverActive) {
+          this.effects.spawnText(res.cutMidWorld.x, res.cutMidWorld.y - 26, '金刀护单!', '#ffe066', 20);
+          this.serveGroup(group, true);
+          continue;
+        }
+        this.handleVipOvercut(group, res.cutMidWorld);
+        continue;
       }
 
-      const group = this.groups.get(piece.groupId);
+      if (piece.isTitleDemo) demoHeadSliced = true;
+
       const craftLabel =
         this.phase === 'playing' && group
           ? evaluateCraftBonus(
@@ -1199,13 +1872,11 @@ export class SquishyChefEngine {
       hitsInThisSlash++;
       lastHitPos = res.cutMidWorld;
 
-      // 菜刀沾染对应食材汁液（手粉/干年糕不沾湿色）
       if (!recipe.cutEffects.powderPuff) {
         this.activeBlade.stainColor = recipe.cutEffects.ooze?.color ?? recipe.palette.juice;
         this.activeBlade.stainAlpha = recipe.cutEffects.ooze ? 0.95 : 0.78;
       }
 
-      // 触发食材专属 6 类切割效果！
       const profile = recipe.cutEffects;
       this.effects.spawnSliceBurst(
         res.cutMidWorld.x,
@@ -1222,7 +1893,6 @@ export class SquishyChefEngine {
         }
       );
 
-      // 浓稠流心液洼（溏心蛋黄 / 抹茶焦糖 / 西瓜汁）
       if (profile.ooze && piece.generation <= 1) {
         const shouldOoze = recipe.id !== 'onsen_egg' || !piece.oozeTriggered;
         if (shouldOoze) {
@@ -1233,7 +1903,6 @@ export class SquishyChefEngine {
         }
       }
 
-      // 弹性芝士拉丝（芝士烤年糕专属！）
       if (profile.cheeseStretch && res.strandAnchors.length > 0 && piece.generation <= 1) {
         this.effects.spawnCheeseStrands(childA, childB, res.strandAnchors, profile.cheeseStretch);
       }
@@ -1263,6 +1932,11 @@ export class SquishyChefEngine {
           isFineCut,
           res.cutAngle
         );
+        // VIP 刚切够时给新产生的两半加 0.28s 保护，防止同一刀尾端误判过切！
+        if (group.isVip && group.state === 'finishing') {
+          childA.cutCooldown = Math.max(childA.cutCooldown, 0.28);
+          childB.cutCooldown = Math.max(childB.cutCooldown, 0.28);
+        }
       } else if (demoHeadSliced && !titleTextSpawned) {
         titleTextSpawned = true;
         this.sound.playSlice('wet', 4, true);
@@ -1321,6 +1995,21 @@ export class SquishyChefEngine {
     }
   }
 
+  private handleVipOvercut(group: DishGroup, hitPos: Vec2): void {
+    group.state = 'expired';
+    for (const p of this.pieces) {
+      if (p.groupId === group.id) {
+        p.removing = true;
+        p.vz = 150;
+      }
+    }
+    this.effects.spawnOvercutFail(hitPos.x, hitPos.y);
+    this.effects.spawnText(hitPos.x, hitPos.y - 24, 'VIP 过切作废!', '#ff7575', 22, '切够刀数要停手哦');
+    this.sound.playOvercutFail();
+    this.sound.vibrate([26, 30, 42]);
+    this.loseLife();
+  }
+
   private registerValidCut(
     group: DishGroup,
     basePoints: number,
@@ -1345,9 +2034,9 @@ export class SquishyChefEngine {
     this.addScore(earned);
 
     if (!this.feverActive && this.mode === 'classic') {
-      this.fever = Math.min(PHYSICS.feverMax, this.fever + (isBonus ? 13 : 6.8));
+      this.fever = Math.min(PHYSICS.feverMax, this.fever + (isBonus ? 12 : 6.2));
       if (this.fever >= PHYSICS.feverMax) {
-        this.activateFever();
+        this.activateFever(PHYSICS.feverDuration);
       }
     }
 
@@ -1369,26 +2058,41 @@ export class SquishyChefEngine {
 
     if (group.state === 'active' && group.cutsDone >= group.requiredCuts) {
       group.state = 'finishing';
-      // 溏心蛋和芝士年糕多留一点欣赏流心/拉丝的解压时间！
-      const extraEnjoy =
-        group.recipeId === 'onsen_egg' || group.recipeId === 'cheese_mochi' ? 0.45 : 0;
-      group.finishDelay =
-        (group.isBoss ? 0.88 : this.mode === 'zen' ? 1.35 : 0.72) + extraEnjoy;
+      if (group.isVip) {
+        group.vipGraceTimer = 0.28;
+        group.finishDelay = 0.98;
+        for (const p of this.pieces) {
+          if (p.groupId === group.id) p.cutCooldown = Math.max(p.cutCooldown, 0.28);
+        }
+        this.effects.spawnText(hitPos.x, hitPos.y - 44, '✋ VIP 停刀!', '#ffe066', 18);
+      } else {
+        const extraEnjoy =
+          group.recipeId === 'onsen_egg' || group.recipeId === 'cheese_mochi' ? 0.42 : 0;
+        group.finishDelay =
+          (group.isBoss ? 0.82 : this.mode === 'zen' ? 1.35 : 0.66) + extraEnjoy;
+      }
     }
 
     this.hudDirty = true;
   }
 
-  private activateFever(): void {
+  private activateFever(duration: number, customSub?: string): void {
     this.feverActive = true;
     this.fever = PHYSICS.feverMax;
-    this.feverTimer = PHYSICS.feverDuration;
+    this.feverTimer = Math.max(this.feverTimer, duration);
     this.sound.playFeverStart();
     this.sound.setMusicState(true, true);
     this.sound.vibrate([16, 28, 22]);
     this.addTrauma(0.42);
     this.effects.spawnConfetti(WORLD.width * 0.5, 218, 28);
-    this.effects.spawnText(WORLD.width * 0.5, 212, '狂热主厨时刻！', '#ffe066', 25, '得分 ×3 · 金刀无敌');
+    this.effects.spawnText(
+      WORLD.width * 0.5,
+      212,
+      '狂热主厨时刻！',
+      '#ffe066',
+      25,
+      customSub ?? '得分 ×3 · 一刀破冰'
+    );
     this.hudDirty = true;
   }
 
@@ -1427,8 +2131,28 @@ export class SquishyChefEngine {
     this.hudDirty = true;
 
     if (this.lives <= 0) {
-      this.enterGameOver();
+      if (this.reviveUsed < MAX_REVIVES_PER_STAGE) {
+        this.phase = 'revive';
+        this.sound.setMusicState(false, false);
+        this.emitHud(true);
+      } else {
+        this.failStreak++;
+        this.enterGameOver();
+      }
     }
+  }
+
+  private enterStageClear(): void {
+    this.phase = 'stageclear';
+    this.sound.setMusicState(false, false);
+    this.sound.playStageClear();
+    this.effects.spawnConfetti(WORLD.width * 0.5, 320, 46);
+    if (this.stageConfig.day + 1 > this.save.bestDay) {
+      this.save.bestDay = this.stageConfig.day + 1;
+    }
+    if (this.dishes > this.save.bestDishes) this.save.bestDishes = this.dishes;
+    writeSaveData(this.save);
+    this.emitHud(true);
   }
 
   private enterGameOver(): void {
@@ -1439,10 +2163,13 @@ export class SquishyChefEngine {
     this.emitHud(true);
   }
 
-  private serveGroup(group: DishGroup, awardPoints: boolean): void {
-    if (group.state === 'served') return;
+  private serveGroup(group: DishGroup, awardPoints: boolean, silentText = false): number {
+    if (group.state === 'served') return 0;
     group.state = 'served';
     const recipe = FOOD_RECIPES[group.recipeId];
+
+    // 标题页演示章鱼不计入正式关卡目标数
+    const isDemoDish = group.maxPatience > 9000 && this.mode === 'classic';
 
     let avgX = 0;
     let avgY = 0;
@@ -1468,34 +2195,45 @@ export class SquishyChefEngine {
       t.serveStartY = t.nodes[0]?.y ?? 380;
     }
 
-    if (awardPoints) {
+    let earnedBonus = 0;
+    if (awardPoints && !isDemoDish) {
       this.dishes++;
+      this.stageDishes++;
       this.dishesSinceWipe++;
       this.servePlatePop = 1;
       const feverMult = this.feverActive ? 2 : 1;
-      const bonus = (recipe.serveBonus + group.craftBonusCount * 25) * feverMult;
+      const vipMult = group.isVip ? 2 : 1;
+      const bonus = (recipe.serveBonus + group.craftBonusCount * 25) * feverMult * vipMult;
+      earnedBonus = bonus;
       this.addScore(bonus);
-      this.sound.playServeBell(group.isBoss);
+      this.sound.playServeBell(group.isBoss || group.isVip);
 
       const tx = count > 0 ? avgX / count : WORLD.width * 0.5;
       const ty = count > 0 ? avgY / count : 360;
 
-      if (group.isBoss) {
-        if (this.lives < PHYSICS.maxLives) {
-          this.lives++;
-          this.effects.spawnText(tx, ty - 26, '👑 章鱼王出餐!', '#ffe066', 28, `+${bonus} · 回复 ❤️`);
+      if (!silentText) {
+        if (group.isBoss) {
+          if (this.lives < PHYSICS.maxLives) {
+            this.lives++;
+            this.effects.spawnText(tx, ty - 26, '👑 章鱼王出餐!', '#ffe066', 28, `+${bonus} · 回复 ❤️`);
+          } else {
+            this.effects.spawnText(tx, ty - 26, '👑 章鱼王出餐!', '#ffe066', 28, `+${bonus}`);
+          }
+          this.effects.spawnConfetti(tx, ty, 38);
+        } else if (group.isVip) {
+          this.effects.spawnConfetti(tx, ty, 16);
+          this.effects.spawnText(tx, ty - 22, `👑 VIP 满分 +${bonus}!`, '#ffe066', 20);
         } else {
-          this.effects.spawnText(tx, ty - 26, '👑 章鱼王出餐!', '#ffe066', 28, `+${bonus}`);
+          this.effects.spawnText(
+            WORLD.servePlate.x - 10,
+            WORLD.servePlate.y + 38,
+            `上菜 +${bonus}`,
+            '#b2f2bb',
+            17
+          );
         }
-        this.effects.spawnConfetti(tx, ty, 38);
-      } else {
-        this.effects.spawnText(
-          WORLD.servePlate.x - 10,
-          WORLD.servePlate.y + 38,
-          `上菜 +${bonus}`,
-          '#b2f2bb',
-          17
-        );
+      } else if (group.isVip) {
+        this.effects.spawnConfetti(tx, ty, 12);
       }
 
       if (this.dishesSinceWipe >= PHYSICS.wipeEveryDishes) {
@@ -1504,13 +2242,20 @@ export class SquishyChefEngine {
         this.sound.playWipe();
       }
 
-      if (this.dishes > this.save.bestDishes) {
-        this.save.bestDishes = this.dishes;
-      }
+      if (this.dishes > this.save.bestDishes) this.save.bestDishes = this.dishes;
       writeSaveData(this.save);
+
+      if (this.mode === 'classic') {
+        this.checkRushHour();
+        if (this.stageDishes >= this.stageConfig.targetDishes) {
+          this.enterStageClear();
+          return earnedBonus;
+        }
+      }
     }
 
     this.hudDirty = true;
+    return earnedBonus;
   }
 
   private dismissGroup(group: DishGroup, label: string, color: string): void {
@@ -1559,11 +2304,42 @@ export class SquishyChefEngine {
         return {
           name: FOOD_RECIPES[g.recipeId].name,
           ratio: clamp(1 - g.cutsDone / g.requiredCuts, 0, 1),
+          cutsLeft: Math.max(0, g.requiredCuts - g.cutsDone),
           timeLeft: Math.max(0, g.patience),
         };
       }
     }
     return null;
+  }
+
+  /**
+   * 计算 3 大救命道具的智能危机高亮（引导玩家在最紧张的时刻点道具）
+   */
+  private computeUrgentProps(): Record<PropId, boolean> {
+    if (this.phase !== 'playing' || this.mode !== 'classic') {
+      return { freeze: false, slash: false, fever: false };
+    }
+    let lowPatience = false;
+    let activeNormal = 0;
+    let hasHazard = false;
+    let hasBoss = false;
+    for (const g of this.groups.values()) {
+      if (g.state !== 'active') continue;
+      if (g.isHazard) hasHazard = true;
+      else if (g.isBoss) {
+        hasBoss = true;
+        if (g.patience < 5.5) lowPatience = true;
+      } else {
+        activeNormal++;
+        if (g.maxPatience < 900 && g.patience / g.maxPatience < 0.36) lowPatience = true;
+      }
+    }
+    const icedCount = this.pieces.filter((p) => p.iceHp > 0 && !p.serving && !p.removing).length;
+    return {
+      freeze: this.freezeTimer <= 0 && lowPatience,
+      slash: activeNormal >= 3 || this.effects.inkBlots.length > 0 || (activeNormal >= 2 && hasHazard),
+      fever: !this.feverActive && (hasBoss || icedCount >= 2),
+    };
   }
 
   private emitHud(force: boolean): void {
@@ -1574,8 +2350,23 @@ export class SquishyChefEngine {
     this.onHudChange({
       phase: this.phase,
       mode: this.mode,
+      day: this.stageConfig.day,
+      dayTitle: this.stageConfig.title,
+      daySubtitle: this.stageConfig.subtitle,
+      nextDayHint: this.stageConfig.unlockHint ?? '',
+      targetDishes: this.stageConfig.targetDishes,
+      stageDishes: this.stageDishes,
+      isRushHour: this.isRushHour,
+      freezeTimer: this.freezeTimer,
+      reviveUsed: this.reviveUsed,
+      maxRevives: MAX_REVIVES_PER_STAGE,
+      failStreak: this.failStreak,
+      props: { ...this.save.props },
+      urgentProps: this.computeUrgentProps(),
       score: this.score,
+      stageScore: Math.max(0, this.score - this.stageStartScore),
       bestScore: this.save.bestScore,
+      bestDay: this.save.bestDay,
       isNewBest: this.isNewBest,
       dishes: this.dishes,
       slices: this.slices,
@@ -1607,6 +2398,8 @@ export class SquishyChefEngine {
         time: this.simTime,
         feverActive: this.feverActive,
         feverRatio: this.fever / PHYSICS.feverMax,
+        freezeTimer: this.freezeTimer,
+        isRushHour: this.isRushHour,
         shakeX,
         shakeY,
         shakeRoll,
@@ -1617,7 +2410,7 @@ export class SquishyChefEngine {
         garnishes: this.garnishes,
         servePlatePop: this.servePlatePop,
         nextFoodId: this.nextFoodId,
-        showPreview: this.phase === 'playing' || this.phase === 'paused',
+        showPreview: this.phase !== 'title',
         pointerWorld: this.hoverWorld,
         activeBlade: this.activeBlade,
         knifeSkin: KNIFE_SKINS[this.save.settings.knifeId],

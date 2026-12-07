@@ -22,6 +22,10 @@ export interface RenderState {
   time: number;
   feverActive: boolean;
   feverRatio: number;
+  /** ❄️ 冰镇急冻剩余秒数 */
+  freezeTimer: number;
+  /** 🔥 是否处于爆单高峰 */
+  isRushHour: boolean;
   shakeX: number;
   shakeY: number;
   shakeRoll: number;
@@ -208,7 +212,8 @@ export class GameRenderer {
 
     const visLeft = -offsetX / scale;
     const visRight = (viewW - offsetX) / scale;
-    this.drawAmbientProps(ctx, visLeft, visRight, state);
+    const hasBottomPropClearance = offsetY + 718 * scale < viewH - 96;
+    this.drawAmbientProps(ctx, visLeft, visRight, state, hasBottomPropClearance);
 
     if (state.showPreview) {
       this.drawPreviewTray(ctx, state.nextFoodId, state.time);
@@ -227,6 +232,10 @@ export class GameRenderer {
 
     if (state.feverActive) {
       this.drawFeverBoardGlow(ctx, state.time);
+    } else if (state.freezeTimer > 0) {
+      this.drawFreezeBoardGlow(ctx, state.time, state.freezeTimer);
+    } else if (state.isRushHour) {
+      this.drawRushBoardGlow(ctx, state.time);
     }
 
     // 砧板内部裁剪层：持久化刀痕汁水渍 + 动态流淌液洼 + 擦拭湿润挥发水光
@@ -296,8 +305,8 @@ export class GameRenderer {
       this.drawDeliveryTray(ctx, hand);
     }
 
-    // 食材下方柔和耐心环 + 无虚线纯净切数目标胶囊
-    this.drawDishIndicators(ctx, state);
+    // 食材下方柔和耐心环 + VIP 流光金环 + 河豚警戒圈
+    this.drawDishRings(ctx, state);
 
     // 章鱼附着触手 & 软肉裙边衔接
     const activeHosts = new Map<number, SlicePiece>();
@@ -336,6 +345,9 @@ export class GameRenderer {
       this.drawCheeseStrand(ctx, strand);
     }
 
+    // 无虚线纯净目标胶囊与河豚/急冻警示标签（绘制在所有食材主体上方，爆单同屏绝不被遮挡！）
+    this.drawDishLabels(ctx, state);
+
     // 标题页：仅在下方/侧边划过一道轻盈的柔光手势引导弧（彻底去掉硬虚线！）
     if (state.isTitle) {
       const demo = sortedPieces.find((p) => p.isTitleDemo);
@@ -356,6 +368,11 @@ export class GameRenderer {
     this.drawParticles(ctx, state.effects);
     this.drawSlashFlashes(ctx, state.effects);
     this.drawBladeTrails(ctx, state.effects, state.knifeSkin, state.feverActive);
+
+    // ⚡ 厨神一闪全屏斩击光带！
+    if (state.effects.megaSlashLife > 0.01) {
+      this.drawMegaSlashOverlay(ctx, state.effects.megaSlashLife);
+    }
 
     // 立体拉丝沾汁主厨刀
     if (state.showBlade && state.activeBlade.visible) {
@@ -648,7 +665,8 @@ export class GameRenderer {
     ctx: CanvasRenderingContext2D,
     visLeft: number,
     visRight: number,
-    state: RenderState
+    state: RenderState,
+    showBottomChopsticks: boolean
   ): void {
     if (state.showPreview) {
       ctx.save();
@@ -660,7 +678,7 @@ export class GameRenderer {
       ctx.restore();
     }
 
-    if (!state.isTitle) {
+    if (!state.isTitle && showBottomChopsticks) {
       ctx.save();
       ctx.translate(310, 718);
       ctx.rotate(-0.04);
@@ -1061,6 +1079,89 @@ export class GameRenderer {
     ctx.restore();
   }
 
+  private drawFreezeBoardGlow(ctx: CanvasRenderingContext2D, time: number, remain: number): void {
+    const fade = remain < 1.5 ? remain / 1.5 : 1;
+    const pulse = (0.55 + Math.sin(time * 5) * 0.2) * fade;
+    ctx.save();
+    ctx.fillStyle = `rgba(182, 236, 255, ${(0.11 * fade).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.roundRect(WORLD.board.x, WORLD.board.y, WORLD.board.w, WORLD.board.h, WORLD.board.radius);
+    ctx.fill();
+
+    ctx.strokeStyle = `rgba(108, 214, 255, ${pulse.toFixed(3)})`;
+    ctx.lineWidth = 5.5;
+    ctx.shadowColor = 'rgba(76, 201, 240, 0.85)';
+    ctx.shadowBlur = 18;
+    ctx.beginPath();
+    ctx.roundRect(
+      WORLD.board.x - 1,
+      WORLD.board.y - 1,
+      WORLD.board.w + 2,
+      WORLD.board.h + 2,
+      WORLD.board.radius + 1
+    );
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  private drawRushBoardGlow(ctx: CanvasRenderingContext2D, time: number): void {
+    const pulse = 0.34 + Math.sin(time * 8) * 0.2;
+    ctx.save();
+    ctx.strokeStyle = `rgba(255, 118, 72, ${pulse.toFixed(3)})`;
+    ctx.lineWidth = 4.5;
+    ctx.beginPath();
+    ctx.roundRect(
+      WORLD.board.x - 1,
+      WORLD.board.y - 1,
+      WORLD.board.w + 2,
+      WORLD.board.h + 2,
+      WORLD.board.radius + 1
+    );
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  /**
+   * ⚡ 厨神一闪全屏交叉耀眼光刃特效
+   */
+  private drawMegaSlashOverlay(ctx: CanvasRenderingContext2D, life: number): void {
+    const t = clamp(life / 0.52, 0, 1);
+    ctx.save();
+    // 柔和瞬闪
+    ctx.fillStyle = `rgba(255, 250, 224, ${(t * t * 0.42).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.roundRect(WORLD.board.x, WORLD.board.y, WORLD.board.w, WORLD.board.h, WORLD.board.radius);
+    ctx.fill();
+
+    const slashes = [
+      { ax: -10, ay: 540, bx: 440, by: 230, w: 32 },
+      { ax: 440, ay: 575, bx: -10, by: 295, w: 22 },
+      { ax: 30, ay: 680, bx: 410, by: 165, w: 16 },
+    ];
+    for (const s of slashes) {
+      const ang = Math.atan2(s.by - s.ay, s.bx - s.ax);
+      const len = Math.hypot(s.bx - s.ax, s.by - s.ay);
+      const mx = (s.ax + s.bx) * 0.5;
+      const my = (s.ay + s.by) * 0.5;
+      ctx.save();
+      ctx.translate(mx, my);
+      ctx.rotate(ang);
+      ctx.globalAlpha = t;
+      ctx.shadowColor = '#ffd43b';
+      ctx.shadowBlur = 22;
+      ctx.fillStyle = '#ffe066';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, len * 0.54, s.w * t * 0.55, 0, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, len * 0.5, s.w * t * 0.25, 0, 0, TAU);
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
   private drawDeliveryTray(ctx: CanvasRenderingContext2D, hand: DeliveryHand): void {
     const p = hand.progress;
     const reach = p < 0.48 ? easeOutCubic(p / 0.48) : 1 - easeInOutCubic((p - 0.48) / 0.52);
@@ -1165,9 +1266,9 @@ export class GameRenderer {
   }
 
   /**
-   * 无虚线纯净目标胶囊（极轻盈放在食材下方：切数进度点 + 精简目标词）+ 柔和耐心环
+   * 底层贴板指示环：柔和耐心弧 + VIP 流光金环 + 河豚警戒圈（位于食材主体之下）
    */
-  private drawDishIndicators(ctx: CanvasRenderingContext2D, state: RenderState): void {
+  private drawDishRings(ctx: CanvasRenderingContext2D, state: RenderState): void {
     for (const piece of state.pieces) {
       if (!piece.isMainBody || piece.serving || piece.removing || piece.isTitleDemo) continue;
       const group = state.groups.get(piece.groupId);
@@ -1176,14 +1277,17 @@ export class GameRenderer {
       const recipe = FOOD_RECIPES[piece.recipeId];
 
       if (recipe.isHazard) {
-        const pulse = 1 + Math.sin(state.time * 11) * 0.08;
+        const isFrozen = state.freezeTimer > 0;
+        const pulse = isFrozen ? 1 : 1 + Math.sin(state.time * 11) * 0.08;
         const r = (recipe.rx + 18) * pulse;
         ctx.save();
         ctx.translate(piece.x, piece.y + 6);
-        ctx.rotate(state.time * (state.feverActive ? 2.4 : 0.9));
+        ctx.rotate(isFrozen ? 0 : state.time * (state.feverActive ? 2.4 : 1.1));
         ctx.strokeStyle = state.feverActive
           ? 'rgba(255, 196, 36, 0.92)'
-          : 'rgba(229, 57, 53, 0.78)';
+          : isFrozen
+            ? 'rgba(76, 201, 240, 0.86)'
+            : 'rgba(229, 57, 53, 0.78)';
         ctx.lineWidth = 3;
         ctx.setLineDash([8, 6]);
         ctx.beginPath();
@@ -1191,25 +1295,47 @@ export class GameRenderer {
         ctx.stroke();
         ctx.setLineDash([]);
         ctx.restore();
-
-        const labelX = clamp(piece.x, WORLD.board.x + 52, WORLD.board.x + WORLD.board.w - 52);
-        const labelY = Math.max(WORLD.board.y + 18, piece.y - recipe.ry - 20);
-        ctx.save();
-        ctx.font = '900 12.5px "PingFang SC", "Hiragino Sans GB", sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.lineWidth = 3.5;
-        ctx.lineJoin = 'round';
-        ctx.strokeStyle = 'rgba(255, 249, 236, 0.94)';
-        const label = state.feverActive ? '★ 切爆加分!' : '✕ 别切!';
-        ctx.strokeText(label, labelX, labelY);
-        ctx.fillStyle = state.feverActive ? '#b86800' : '#c62828';
-        ctx.fillText(label, labelX, labelY);
-        ctx.restore();
         continue;
       }
 
       if (group.isBoss) continue;
+
+      // 👑 金边 VIP 精准单专属流光金环（食材表面依然 100% 干净无虚线！）
+      if (group.isVip) {
+        const vipDone = group.state === 'finishing';
+        const vipR = Math.min((piece.hasBeenCut ? piece.boundRadius : Math.max(recipe.rx, recipe.ry)) + 16, 76);
+        ctx.save();
+        ctx.beginPath();
+        ctx.roundRect(
+          WORLD.board.x + 4,
+          WORLD.board.y + 4,
+          WORLD.board.w - 8,
+          WORLD.board.h - 8,
+          WORLD.board.radius - 2
+        );
+        ctx.clip();
+        ctx.translate(piece.x, piece.y + 8);
+        const haloG = ctx.createRadialGradient(0, 0, vipR * 0.5, 0, 0, vipR + 8);
+        haloG.addColorStop(0, vipDone ? 'rgba(255, 98, 92, 0.04)' : 'rgba(255, 208, 58, 0.08)');
+        haloG.addColorStop(0.82, vipDone ? 'rgba(255, 98, 92, 0.28)' : 'rgba(255, 198, 36, 0.34)');
+        haloG.addColorStop(1, 'rgba(255, 198, 36, 0)');
+        ctx.fillStyle = haloG;
+        ctx.beginPath();
+        ctx.arc(0, 0, vipR + 8, 0, TAU);
+        ctx.fill();
+
+        ctx.rotate(state.time * (vipDone ? 2.2 : 0.7));
+        ctx.strokeStyle = vipDone
+          ? `rgba(230, 74, 58, ${(0.72 + Math.sin(state.time * 18) * 0.25).toFixed(2)})`
+          : 'rgba(232, 162, 16, 0.85)';
+        ctx.lineWidth = vipDone ? 3.4 : 2.6;
+        ctx.setLineDash(vipDone ? [6, 4] : [14, 6]);
+        ctx.beginPath();
+        ctx.arc(0, 0, vipR, 0, TAU);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+      }
 
       // 经典模式耐心进度弧（柔和贴板，裁剪在砧板内）
       if (group.maxPatience < 900 && group.state === 'active') {
@@ -1247,6 +1373,40 @@ export class GameRenderer {
         ctx.stroke();
         ctx.restore();
       }
+    }
+  }
+
+  /**
+   * 顶层无虚线目标胶囊与河豚警示标签（绘制在所有食材主体之后，爆单同屏绝不被相邻食材挡住！）
+   */
+  private drawDishLabels(ctx: CanvasRenderingContext2D, state: RenderState): void {
+    for (const piece of state.pieces) {
+      if (!piece.isMainBody || piece.serving || piece.removing || piece.isTitleDemo) continue;
+      const group = state.groups.get(piece.groupId);
+      if (!group || group.state === 'served') continue;
+
+      const recipe = FOOD_RECIPES[piece.recipeId];
+
+      if (recipe.isHazard) {
+        const isFrozen = state.freezeTimer > 0;
+        const labelX = clamp(piece.x, WORLD.board.x + 52, WORLD.board.x + WORLD.board.w - 52);
+        const labelY = Math.max(WORLD.board.y + 18, piece.y - recipe.ry - 20);
+        ctx.save();
+        ctx.font = '900 12.5px "PingFang SC", "Hiragino Sans GB", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.lineWidth = 3.5;
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = 'rgba(255, 249, 236, 0.96)';
+        const label = state.feverActive ? '★ 切爆加分!' : isFrozen ? '❄ 冻住了' : '✕ 别切!';
+        ctx.strokeText(label, labelX, labelY);
+        ctx.fillStyle = state.feverActive ? '#b86800' : isFrozen ? '#0c7fa8' : '#c62828';
+        ctx.fillText(label, labelX, labelY);
+        ctx.restore();
+        continue;
+      }
+
+      if (group.isBoss) continue;
 
       // 下方无虚线软萌目标胶囊（计入 2.5D 厚度，绝不被厚果冻压住半个字！）
       const isDone = group.cutsDone >= group.requiredCuts;
@@ -1264,40 +1424,90 @@ export class GameRenderer {
         WORLD.board.y + 26,
         WORLD.board.y + WORLD.board.h - 15
       );
-      const shortTag = isDone
-        ? '✓ 已切好'
-        : recipe.goalLabel.includes('·')
-          ? recipe.goalLabel.split('·')[1].trim()
-          : recipe.goalLabel;
+      const isIced = piece.iceHp > 0;
+      const isVip = group.isVip;
+      const cutsLeft = Math.max(0, group.requiredCuts - group.cutsDone);
+      const shortTag = isIced
+        ? `❄ 点敲 ×${piece.iceHp}`
+        : isDone
+          ? isVip
+            ? '✋ 停刀! 勿过切'
+            : '✓ 已切好'
+          : isVip
+            ? `VIP 刚好${cutsLeft}刀`
+            : recipe.goalLabel.includes('·')
+              ? recipe.goalLabel.split('·')[1].trim()
+              : recipe.goalLabel;
 
       ctx.save();
-      ctx.font = '700 10px "PingFang SC", "Hiragino Sans GB", sans-serif';
+      ctx.font = `${isVip || isIced ? 800 : 700} 10px "PingFang SC", "Hiragino Sans GB", sans-serif`;
       const textW = ctx.measureText(shortTag).width;
-      const dotsW = isDone ? 0 : totalDots * 9.5 + 4;
+      const showDots = !isDone && !isIced;
+      const dotsW = showDots ? totalDots * 9.5 + 4 : 0;
       const pillW = dotsW + textW + 16;
-      const pillH = 19;
+      const pillH = isVip || isIced ? 20 : 19;
       const pillX = clamp(
         piece.x,
         WORLD.board.x + 12 + pillW * 0.5,
         WORLD.board.x + WORLD.board.w - 12 - pillW * 0.5
       );
 
-      ctx.fillStyle = isDone ? 'rgba(62, 158, 102, 0.88)' : 'rgba(98, 66, 34, 0.22)';
+      if (isIced) {
+        ctx.fillStyle = 'rgba(20, 128, 178, 0.94)';
+      } else if (isDone && isVip) {
+        ctx.fillStyle = 'rgba(224, 62, 48, 0.96)';
+      } else if (isDone) {
+        ctx.fillStyle = 'rgba(56, 152, 96, 0.92)';
+      } else if (isVip) {
+        ctx.fillStyle = 'rgba(245, 184, 34, 0.96)';
+      } else {
+        ctx.fillStyle = 'rgba(245, 231, 204, 0.86)';
+      }
+      ctx.shadowColor = 'rgba(38, 22, 8, 0.18)';
+      ctx.shadowBlur = 4;
+      ctx.shadowOffsetY = 1.5;
       ctx.beginPath();
-      ctx.roundRect(pillX - pillW * 0.5, pillY - pillH * 0.5, pillW, pillH, 9.5);
+      ctx.roundRect(pillX - pillW * 0.5, pillY - pillH * 0.5, pillW, pillH, 10);
       ctx.fill();
+      ctx.shadowColor = 'transparent';
+      ctx.shadowBlur = 0;
+      ctx.shadowOffsetY = 0;
 
-      if (!isDone) {
+      if (isVip && !isDone && !isIced) {
+        ctx.strokeStyle = '#fff5c2';
+        ctx.lineWidth = 1.25;
+        ctx.stroke();
+      } else if (isDone && isVip) {
+        ctx.strokeStyle = 'rgba(255, 240, 232, 0.88)';
+        ctx.lineWidth = 1.25;
+        ctx.stroke();
+      } else if (isIced) {
+        ctx.strokeStyle = 'rgba(218, 246, 255, 0.72)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      } else if (!isDone) {
+        ctx.strokeStyle = 'rgba(128, 92, 48, 0.24)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+
+      if (showDots) {
         let dx = pillX - pillW * 0.5 + 10;
         for (let i = 0; i < totalDots; i++) {
           const filled = i < doneDots;
-          ctx.fillStyle = filled ? '#40a86f' : 'rgba(255, 249, 236, 0.72)';
+          ctx.fillStyle = filled
+            ? isVip
+              ? '#5c3100'
+              : '#3c9e66'
+            : isVip
+              ? 'rgba(255, 252, 232, 0.88)'
+              : 'rgba(136, 98, 56, 0.36)';
           ctx.beginPath();
           ctx.arc(dx, pillY, filled ? 3.5 : 2.7, 0, TAU);
           ctx.fill();
           dx += 9.5;
         }
-        ctx.fillStyle = 'rgba(72, 44, 18, 0.88)';
+        ctx.fillStyle = isVip ? '#3d1e00' : 'rgba(72, 44, 18, 0.88)';
         ctx.textAlign = 'left';
         ctx.textBaseline = 'middle';
         ctx.fillText(shortTag, dx + 1, pillY + 0.5);
@@ -1478,6 +1688,9 @@ export class GameRenderer {
     // 鲜甜大虎虾专用 C 字弯弧高精路径绘制！
     if (recipe.id === 'shrimp') {
       this.drawCurvedShrimpPiece(ctx, piece, pts, verts, liftY, scaleBoost, thick, lagX, lagY);
+      if (piece.iceHp > 0) {
+        this.drawIceShellOverlay(ctx, piece, liftY, scaleBoost, lagX, lagY, recipe.rx * 0.96, recipe.ry * 0.88);
+      }
       return;
     }
 
@@ -1837,9 +2050,181 @@ export class GameRenderer {
       this.drawBossCrown(ctx, tx, ty - effRy * 0.72, state.time);
     }
 
+    // 河豚被 ❄️ 冰镇急冻时的淡冰霜罩
+    if (recipe.isHazard && state.freezeTimer > 0 && !piece.hasBeenCut) {
+      traceSoftPolygonPath(ctx, pts, verts, 0, 0, topTaper * 1.04, 0);
+      ctx.fillStyle = 'rgba(148, 226, 255, 0.36)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(235, 251, 255, 0.85)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+
     ctx.restore(); // end top rotate/lag
     ctx.restore(); // end piece translate
+
+    // 🧊 冰冻硬壳立体冰块罩（带渐进冰裂纹 + 玻璃高光 + 敲击白闪！）
+    if (piece.iceHp > 0) {
+      this.drawIceShellOverlay(ctx, piece, liftY, scaleBoost, lagX, lagY, recipe.rx, recipe.ry);
+    }
+
+    // 👑 VIP 金边单右上角精致小皇冠标记（仅未切过且非冰冻时挂在边角，不挡脸！）
+    if (piece.isVip && piece.isMainBody && !piece.hasBeenCut) {
+      this.drawMiniVipBadge(ctx, piece.x + recipe.rx * 0.68, piece.y + liftY - recipe.ry * 0.68, state.time);
+    }
+
     ctx.restore(); // end globalAlpha
+  }
+
+  /**
+   * 🧊 晶莹半透明立体冰冻硬壳（随敲击进度出现 1 级/2 级冰裂纹！）
+   */
+  private drawIceShellOverlay(
+    ctx: CanvasRenderingContext2D,
+    piece: SlicePiece,
+    liftY: number,
+    scaleBoost: number,
+    lagX: number,
+    lagY: number,
+    rx: number,
+    ry: number
+  ): void {
+    const damage = Math.max(0, piece.iceMaxHp - piece.iceHp);
+    const ix = rx * 1.08;
+    const iy = ry * 1.06;
+
+    ctx.save();
+    ctx.translate(piece.x + lagX * 0.6, piece.y + liftY + lagY * 0.6 + piece.thickness * 0.25);
+    ctx.rotate(piece.angle);
+    ctx.scale(scaleBoost, scaleBoost);
+
+    // 柔和八边形切面冰块轮廓
+    const traceCrystal = (sx: number, sy: number, oy = 0) => {
+      ctx.beginPath();
+      ctx.moveTo(-sx * 0.62, -sy + oy);
+      ctx.lineTo(sx * 0.56, -sy * 0.96 + oy);
+      ctx.lineTo(sx * 1.02, -sy * 0.36 + oy);
+      ctx.lineTo(sx * 0.96, sy * 0.44 + oy);
+      ctx.lineTo(sx * 0.46, sy * 1.02 + oy);
+      ctx.lineTo(-sx * 0.54, sy * 0.98 + oy);
+      ctx.lineTo(-sx * 1.02, sy * 0.38 + oy);
+      ctx.lineTo(-sx * 0.94, -sy * 0.42 + oy);
+      ctx.closePath();
+    };
+
+    // 冰块厚底侧
+    traceCrystal(ix, iy, 6);
+    ctx.fillStyle = 'rgba(72, 178, 224, 0.38)';
+    ctx.fill();
+
+    // 冰块半透明顶体
+    traceCrystal(ix, iy, 0);
+    const ig = ctx.createLinearGradient(-ix, -iy, ix, iy);
+    ig.addColorStop(0, 'rgba(232, 250, 255, 0.64)');
+    ig.addColorStop(0.45, 'rgba(148, 222, 252, 0.36)');
+    ig.addColorStop(1, 'rgba(66, 174, 222, 0.52)');
+    ctx.fillStyle = ig;
+    ctx.fill();
+
+    ctx.save();
+    ctx.clip();
+    // 玻璃斜向双高光带
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.44)';
+    ctx.beginPath();
+    ctx.moveTo(-ix * 0.95, -iy * 0.15);
+    ctx.lineTo(-ix * 0.1, -iy * 1.15);
+    ctx.lineTo(ix * 0.22, -iy * 1.15);
+    ctx.lineTo(-ix * 0.65, -iy * 0.15);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.28)';
+    ctx.beginPath();
+    ctx.moveTo(ix * 0.1, iy * 1.1);
+    ctx.lineTo(ix * 0.85, -iy * 0.2);
+    ctx.lineTo(ix * 1.05, -iy * 0.2);
+    ctx.lineTo(ix * 0.3, iy * 1.1);
+    ctx.closePath();
+    ctx.fill();
+
+    // 渐进冰裂纹（敲 1 下裂主纹，敲 2 下裂蛛网！）
+    if (damage >= 1) {
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+      ctx.lineWidth = 2.4;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-ix * 0.58, -iy * 0.36);
+      ctx.lineTo(-ix * 0.12, -iy * 0.04);
+      ctx.lineTo(ix * 0.18, -iy * 0.22);
+      ctx.lineTo(ix * 0.56, iy * 0.14);
+      ctx.moveTo(-ix * 0.12, -iy * 0.04);
+      ctx.lineTo(-ix * 0.26, iy * 0.42);
+      ctx.stroke();
+    }
+    if (damage >= 2) {
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.96)';
+      ctx.lineWidth = 2.1;
+      ctx.beginPath();
+      ctx.moveTo(ix * 0.42, -iy * 0.62);
+      ctx.lineTo(ix * 0.1, -iy * 0.08);
+      ctx.lineTo(ix * 0.34, iy * 0.58);
+      ctx.moveTo(-ix * 0.72, iy * 0.28);
+      ctx.lineTo(-ix * 0.18, iy * 0.12);
+      ctx.lineTo(ix * 0.1, -iy * 0.08);
+      ctx.moveTo(-ix * 0.1, -iy * 0.74);
+      ctx.lineTo(-ix * 0.12, -iy * 0.04);
+      ctx.stroke();
+    }
+
+    // 敲冰/弹刀瞬间的清脆白闪
+    if (piece.iceFlash > 0.02) {
+      ctx.fillStyle = `rgba(255, 255, 255, ${(piece.iceFlash * 0.65).toFixed(3)})`;
+      ctx.fillRect(-ix * 1.2, -iy * 1.2, ix * 2.4, iy * 2.4);
+    }
+    ctx.restore();
+
+    // 冰棱亮白边缘线
+    traceCrystal(ix, iy, 0);
+    ctx.strokeStyle = 'rgba(240, 252, 255, 0.92)';
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  private drawMiniVipBadge(ctx: CanvasRenderingContext2D, x: number, y: number, time: number): void {
+    const bob = Math.sin(time * 4.6) * 2;
+    ctx.save();
+    ctx.translate(x, y + bob);
+    ctx.fillStyle = 'rgba(66, 36, 6, 0.24)';
+    ctx.beginPath();
+    ctx.arc(1, 2.5, 11.5, 0, TAU);
+    ctx.fill();
+
+    const g = ctx.createRadialGradient(-3, -3, 1, 0, 0, 12);
+    g.addColorStop(0, '#fff4a8');
+    g.addColorStop(0.6, '#ffc82e');
+    g.addColorStop(1, '#d68306');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(0, 0, 11, 0, TAU);
+    ctx.fill();
+    ctx.strokeStyle = '#fff9d6';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    // 迷你小皇冠
+    ctx.fillStyle = '#5c2c00';
+    ctx.beginPath();
+    ctx.moveTo(-6, 4);
+    ctx.lineTo(-6.5, -3);
+    ctx.lineTo(-2.5, 0.5);
+    ctx.lineTo(0, -4.8);
+    ctx.lineTo(2.5, 0.5);
+    ctx.lineTo(6.5, -3);
+    ctx.lineTo(6, 4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
   }
 
   /**

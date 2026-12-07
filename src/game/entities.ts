@@ -75,6 +75,8 @@ export function createFoodEntities(
     vz?: number;
     angle?: number;
     isTitleDemo?: boolean;
+    iceHits?: number;
+    isVip?: boolean;
   }
 ): { piece: SlicePiece; tentacles: Tentacle[] } {
   const recipe = FOOD_RECIPES[recipeId];
@@ -140,6 +142,11 @@ export function createFoodEntities(
     alpha: 1,
     isTitleDemo: options?.isTitleDemo ?? false,
     breathPhase: randRange(0, TAU),
+    iceHp: options?.iceHits ?? 0,
+    iceMaxHp: options?.iceHits ?? 0,
+    iceFlash: 0,
+    isVip: options?.isVip ?? false,
+    stalkPhase: randRange(0, TAU),
   };
 
   const tentacles: Tentacle[] = [];
@@ -324,7 +331,7 @@ export function trySlicePiece(
   /** 切口两端在两半各自局部坐标系里的起止点（供芝士年糕拉丝附着） */
   strandAnchors: Array<{ aLocal: Vec2; bLocal: Vec2 }>;
 } | null {
-  if (piece.cutCooldown > 0 || piece.serving || piece.removing) return null;
+  if (piece.cutCooldown > 0 || piece.serving || piece.removing || piece.iceHp > 0) return null;
 
   const minX = Math.min(worldA.x, worldB.x) - piece.boundRadius - 14;
   const maxX = Math.max(worldA.x, worldB.x) + piece.boundRadius + 14;
@@ -429,6 +436,11 @@ export function trySlicePiece(
       alpha: 1,
       breathPhase: piece.breathPhase + sideSign * 0.5,
       oozeTriggered: piece.oozeTriggered,
+      iceHp: 0,
+      iceMaxHp: 0,
+      iceFlash: 0,
+      isVip: piece.isVip,
+      stalkPhase: piece.stalkPhase,
     };
 
     const localNorm = rotatePoint(normX * sideSign, normY * sideSign, -piece.angle);
@@ -599,6 +611,7 @@ export function stepPiecePhysics(piece: SlicePiece, dt: number, time: number): n
 
   if (piece.cutCooldown > 0) piece.cutCooldown = Math.max(0, piece.cutCooldown - dt);
   if (piece.flash > 0) piece.flash = Math.max(0, piece.flash - dt * 6.5);
+  if (piece.iceFlash > 0) piece.iceFlash = Math.max(0, piece.iceFlash - dt * 5.8);
   if (piece.moodTimer > 0) {
     piece.moodTimer -= dt;
     if (piece.moodTimer <= 0) {
@@ -780,6 +793,57 @@ function oxVal(v: PolyVertex): number {
 }
 function oyVal(v: PolyVertex): number {
   return v.oy;
+}
+
+/**
+ * 贴身游走河豚 AI：缓慢带着 Q 弹小跳步绕着最近活跃食材游走当“肉盾”，
+ * 打破无脑乱划的舒适区（冰镇急冻或 FEVER 时不主动追击）。
+ */
+export function stepHazardStalker(
+  hazard: SlicePiece,
+  targets: readonly SlicePiece[],
+  dt: number,
+  time: number,
+  frozen: boolean
+): void {
+  if (frozen || hazard.serving || hazard.removing) return;
+  let nearest: SlicePiece | null = null;
+  let bestD = Infinity;
+  for (const t of targets) {
+    if (t.id === hazard.id || t.serving || t.removing || !t.isMainBody) continue;
+    const r = FOOD_RECIPES[t.recipeId];
+    if (r.isHazard) continue;
+    const d = Math.hypot(t.x - hazard.x, t.y - hazard.y);
+    if (d < bestD) {
+      bestD = d;
+      nearest = t;
+    }
+  }
+  if (!nearest) return;
+
+  hazard.stalkPhase += dt * 1.15;
+  const orbitR = nearest.boundRadius + hazard.boundRadius * 0.95 + 20;
+  const goalX = clamp(
+    nearest.x + Math.cos(hazard.stalkPhase) * orbitR,
+    WORLD.board.x + 56,
+    WORLD.board.x + WORLD.board.w - 56
+  );
+  const goalY = clamp(
+    nearest.y + Math.sin(hazard.stalkPhase) * orbitR,
+    WORLD.board.y + 62,
+    WORLD.board.y + WORLD.board.h - 62
+  );
+  const dx = goalX - hazard.x;
+  const dy = goalY - hazard.y;
+  const d = Math.hypot(dx, dy) || 1;
+  const accel = clamp(d * 2.1, 45, 195);
+  hazard.vx += (dx / d) * accel * dt;
+  hazard.vy += (dy / d) * accel * dt;
+
+  // 可爱的小跳步节奏
+  if (hazard.z === 0 && Math.sin(time * 5.2 + hazard.id * 1.7) > 0.96) {
+    hazard.vz = 115;
+  }
 }
 
 /**

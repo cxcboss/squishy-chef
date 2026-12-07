@@ -16,6 +16,7 @@ import {
   applyRadialBounce,
   createFoodEntities,
   resetEntityIds,
+  stepHazardStalker,
   stepPiecePhysics,
   stepTentaclePhysics,
   trySlicePiece,
@@ -23,6 +24,8 @@ import {
 } from '../src/game/entities';
 import { FOOD_RECIPES, NORMAL_FOOD_IDS, pickNextFood } from '../src/game/recipes';
 import { evaluateCraftBonus, getChefRank } from '../src/game/engine';
+import { getStageConfig } from '../src/game/stages';
+import { createEmptyAdStats } from '../src/game/ads';
 import { undirectedAngleDiff } from '../src/game/math';
 import type { DishGroup } from '../src/game/types';
 
@@ -178,6 +181,9 @@ describe('guideline-free craft bonuses, recipes & progression', () => {
       finishDelay: 0,
       isBoss: false,
       isHazard: false,
+      isVip: false,
+      vipGraceTimer: 0,
+      hazardStalk: false,
       inkTimer: 10,
       pieceCount: 1,
     });
@@ -213,5 +219,92 @@ describe('guideline-free craft bonuses, recipes & progression', () => {
     expect(getChefRank(1500, 10).rank).toBe('金牌料理达人');
     expect(getChefRank(2800, 16).rank).toBe('米其林三星主厨');
     expect(getChefRank(5000, 26).rank).toBe('传说弹弹厨神');
+  });
+});
+
+describe('stage 1 progression, ice shell, VIP, stalker hazard & ads', () => {
+  it('follows the IAA funnel difficulty curve across Day 1 to Day 5+', () => {
+    const d1 = getStageConfig(1);
+    expect(d1.targetDishes).toBe(6);
+    expect(d1.iceChance).toBe(0);
+    expect(d1.vipChance).toBe(0);
+    expect(d1.hazardChance).toBe(0);
+    expect(d1.hasBoss).toBe(false);
+
+    const d2 = getStageConfig(2);
+    expect(d2.iceChance).toBeGreaterThan(0);
+    expect(d2.iceHits).toBe(3);
+    expect(d2.hazardChance).toBeGreaterThan(0);
+    expect(d2.hazardStalk).toBe(true);
+    expect(d2.vipChance).toBe(0);
+
+    const d3 = getStageConfig(3);
+    expect(d3.vipChance).toBeGreaterThan(0);
+    expect(d3.hasBoss).toBe(true);
+    expect(d3.rushThresholdRatio).toBeGreaterThan(0);
+
+    const d4 = getStageConfig(4);
+    expect(d4.maxHazards).toBe(2);
+
+    // 边界 clamp 验证（非法天数与极高天数）
+    expect(getStageConfig(0).day).toBe(1);
+    const d50 = getStageConfig(50);
+    expect(d50.day).toBe(50);
+    expect(d50.targetDishes).toBe(20);
+    expect(d50.spawnInterval).toBeCloseTo(0.96, 5);
+    expect(d50.patienceScale).toBeCloseTo(0.6, 5);
+    expect(d50.iceChance).toBeCloseTo(0.58, 5);
+    expect(d50.vipChance).toBeCloseTo(0.52, 5);
+    expect(d50.bossPatience).toBeCloseTo(9.6, 5);
+  });
+
+  it('blocks slicing while ice shell has HP and allows slicing once shattered, preserving VIP flag', () => {
+    resetEntityIds();
+    const { piece } = createFoodEntities('salmon', 10, 215, 420, {
+      angle: 0,
+      iceHits: 3,
+      isVip: true,
+    });
+    piece.cutCooldown = 0;
+    expect(piece.iceHp).toBe(3);
+    expect(piece.iceMaxHp).toBe(3);
+    expect(piece.isVip).toBe(true);
+
+    // 冰壳未破时滑切必须返回 null
+    expect(trySlicePiece(piece, { x: 215, y: 340 }, { x: 215, y: 500 })).toBeNull();
+
+    // 敲破冰壳后可正常切开，且子块继承 isVip
+    piece.iceHp = 0;
+    const sliced = trySlicePiece(piece, { x: 215, y: 340 }, { x: 215, y: 500 });
+    expect(sliced).not.toBeNull();
+    if (!sliced) return;
+    expect(sliced.pieces[0].isVip).toBe(true);
+    expect(sliced.pieces[1].isVip).toBe(true);
+    expect(sliced.pieces[0].iceHp).toBe(0);
+  });
+
+  it('steers stalking pufferfish toward nearest active dish unless frozen', () => {
+    resetEntityIds();
+    const { piece: dish } = createFoodEntities('tofu', 11, 290, 420, { angle: 0 });
+    const { piece: hazard } = createFoodEntities('puffer_bomb', 12, 120, 420, { angle: 0 });
+    hazard.stalkPhase = Math.PI; // 目标点在 dish 左侧，确保严格向右加速
+
+    // 急冻状态下不得加速移动
+    stepHazardStalker(hazard, [dish, hazard], 1 / 60, 0.1, true);
+    expect(hazard.vx).toBe(0);
+    expect(hazard.vy).toBe(0);
+
+    // 非急冻状态下朝目标食材方向加速
+    stepHazardStalker(hazard, [dish, hazard], 0.1, 0.2, false);
+    expect(hazard.vx).toBeGreaterThan(0);
+  });
+
+  it('initializes all 5 rewarded ad placements with zeroed counters', () => {
+    const stats = createEmptyAdStats();
+    const keys = Object.keys(stats).sort();
+    expect(keys).toEqual(['prop_fever', 'prop_freeze', 'prop_slash', 'revive', 'starter_fever']);
+    for (const k of keys as Array<keyof typeof stats>) {
+      expect(stats[k]).toEqual({ clicks: 0, completions: 0, cancels: 0 });
+    }
   });
 });

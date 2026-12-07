@@ -493,6 +493,171 @@ export class SoundEngine {
     osc.stop(now + 0.05);
   }
 
+  /**
+   * 🧊 冰冻硬壳：滑切弹刀「叮！」或连点敲冰「咔嚓！」
+   */
+  public playIceClink(deflect: boolean): void {
+    if (!this.sfxEnabled || !this.ctx || !this.sfxBus) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = deflect ? 'triangle' : 'sine';
+    const base = (deflect ? 1680 : 1240) * randRange(0.92, 1.09);
+    osc.frequency.setValueAtTime(base, now);
+    osc.frequency.exponentialRampToValueAtTime(base * (deflect ? 1.32 : 0.76), now + 0.09);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(deflect ? 0.2 : 0.22, now);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.12);
+    osc.connect(g);
+    g.connect(this.sfxBus);
+    osc.start(now);
+    osc.stop(now + 0.13);
+  }
+
+  /**
+   * 🧊 整块冰壳彻底炸裂清脆音
+   */
+  public playIceShatter(): void {
+    if (!this.sfxEnabled || !this.ctx || !this.sfxBus || !this.noiseBuffer) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    [1318.5, 1760, 2349.3].forEach((hz, i) => {
+      const t = now + i * 0.022;
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(hz * randRange(0.95, 1.05), t);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.14, t);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.18);
+      osc.connect(g);
+      g.connect(this.sfxBus!);
+      osc.start(t);
+      osc.stop(t + 0.2);
+    });
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.value = 3400;
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(0.26, now);
+    ng.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
+    src.connect(hp);
+    hp.connect(ng);
+    ng.connect(this.sfxBus);
+    src.start(now);
+    src.stop(now + 0.16);
+  }
+
+  /**
+   * ❄️ 冰镇急冻道具清冽风铃音
+   */
+  public playFreezeCast(): void {
+    if (!this.sfxEnabled || !this.ctx || !this.sfxBus) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    [1567.98, 1318.51, 1046.5, 2093].forEach((hz, i) => {
+      const t = now + i * 0.055;
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(hz, t);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.14, t);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.42);
+      osc.connect(g);
+      g.connect(this.sfxBus!);
+      osc.start(t);
+      osc.stop(t + 0.45);
+    });
+  }
+
+  /**
+   * ⚡ 厨神一闪全屏拔刀斩音效
+   */
+  public playMegaSlash(): void {
+    if (!this.sfxEnabled || !this.ctx || !this.sfxBus || !this.noiseBuffer) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(4200, now);
+    bp.frequency.exponentialRampToValueAtTime(750, now + 0.24);
+    bp.Q.value = 1.6;
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(0.32, now);
+    ng.gain.exponentialRampToValueAtTime(0.0001, now + 0.28);
+    src.connect(bp);
+    bp.connect(ng);
+    ng.connect(this.sfxBus);
+    src.start(now);
+    src.stop(now + 0.3);
+
+    [880, 1174.66, 1760].forEach((hz, i) => {
+      const t = now + 0.03 + i * 0.04;
+      const osc = ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(hz, t);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.15, t);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.36);
+      osc.connect(g);
+      g.connect(this.sfxBus!);
+      osc.start(t);
+      osc.stop(t + 0.38);
+    });
+  }
+
+  /**
+   * 营业过关欢快和弦
+   */
+  public playStageClear(): void {
+    if (!this.sfxEnabled || !this.ctx || !this.sfxBus) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    [523.25, 659.25, 783.99, 1046.5, 1318.51, 1567.98].forEach((hz, i) => {
+      const t = now + i * 0.065;
+      const osc = ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(hz, t);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.16, t);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.45);
+      osc.connect(g);
+      g.connect(this.sfxBus!);
+      osc.start(t);
+      osc.stop(t + 0.48);
+    });
+  }
+
+  /**
+   * 👑 VIP 过切作废低沉提示音
+   */
+  public playOvercutFail(): void {
+    if (!this.sfxEnabled || !this.ctx || !this.sfxBus) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    [290, 195].forEach((hz, i) => {
+      const t = now + i * 0.09;
+      const osc = ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(hz, t);
+      osc.frequency.exponentialRampToValueAtTime(hz * 0.72, t + 0.14);
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 680;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.22, t);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
+      osc.connect(lp);
+      lp.connect(g);
+      g.connect(this.sfxBus!);
+      osc.start(t);
+      osc.stop(t + 0.18);
+    });
+  }
+
   public playInkSquirt(): void {
     if (!this.sfxEnabled || !this.ctx || !this.sfxBus) return;
     const ctx = this.ctx;

@@ -1,4 +1,4 @@
-import type { FoodId, HudSnapshot, KnifeId } from './types';
+import type { FoodId, HudSnapshot, KnifeId, PropId } from './types';
 import { ALL_BOOK_FOOD_IDS, FOOD_RECIPES, KNIFE_ORDER, KNIFE_SKINS } from './recipes';
 import { getChefRank, type SquishyChefEngine } from './engine';
 
@@ -149,7 +149,11 @@ export class UIController {
     hudScore: HTMLElement;
     hudComboWrap: HTMLElement;
     hudCombo: HTMLElement;
+    hudFreezeChip: HTMLElement;
+    hudDayTag: HTMLElement;
     hudDishCount: HTMLElement;
+    stageProgressTrack: HTMLElement;
+    stageProgressFill: HTMLElement;
     hudLives: HTMLElement;
     btnSound: HTMLButtonElement;
     btnPause: HTMLButtonElement;
@@ -158,14 +162,27 @@ export class UIController {
     feverLabel: HTMLElement;
     bossBanner: HTMLElement;
     bossName: HTMLElement;
+    bossCutsLeft: HTMLElement;
     bossTimer: HTMLElement;
     bossHpFill: HTMLElement;
+    propBar: HTMLElement;
+    propFreeze: HTMLButtonElement;
+    propSlash: HTMLButtonElement;
+    propFever: HTMLButtonElement;
+    propBadgeFreeze: HTMLElement;
+    propBadgeSlash: HTMLElement;
+    propBadgeFever: HTMLElement;
     titleOverlay: HTMLElement;
     titleBtnKnife: HTMLButtonElement;
     titleBtnBook: HTMLButtonElement;
     titleBtnSound: HTMLButtonElement;
     modeClassic: HTMLButtonElement;
+    modeClassicDesc: HTMLElement;
     modeZen: HTMLButtonElement;
+    dayPicker: HTMLElement;
+    btnDayPrev: HTMLButtonElement;
+    btnDayNext: HTMLButtonElement;
+    dayPickerLabel: HTMLElement;
     btnStart: HTMLButtonElement;
     bestScoreChip: HTMLElement;
     pauseOverlay: HTMLElement;
@@ -178,6 +195,25 @@ export class UIController {
     btnPauseKnife: HTMLButtonElement;
     btnRestartFromPause: HTMLButtonElement;
     btnHomeFromPause: HTMLButtonElement;
+    reviveOverlay: HTMLElement;
+    reviveDayTag: HTMLElement;
+    reviveHeadline: HTMLElement;
+    reviveSub: HTMLElement;
+    reviveProgText: HTMLElement;
+    reviveProgFill: HTMLElement;
+    btnReviveAd: HTMLButtonElement;
+    btnReviveSkip: HTMLButtonElement;
+    stageClearOverlay: HTMLElement;
+    clearDayBadge: HTMLElement;
+    clearStars: HTMLElement;
+    clearTitle: HTMLElement;
+    clearScore: HTMLElement;
+    clearTotalScore: HTMLElement;
+    clearCombo: HTMLElement;
+    clearPerfect: HTMLElement;
+    clearNextHint: HTMLElement;
+    btnNextDay: HTMLButtonElement;
+    btnClearHome: HTMLButtonElement;
     knifeOverlay: HTMLElement;
     knifeGrid: HTMLElement;
     btnCloseKnife: HTMLButtonElement;
@@ -193,6 +229,7 @@ export class UIController {
     statSlices: HTMLElement;
     statMaxCombo: HTMLElement;
     statPerfect: HTMLElement;
+    btnRetryGold: HTMLButtonElement;
     btnRetry: HTMLButtonElement;
     btnResultHome: HTMLButtonElement;
     zenBar: HTMLElement;
@@ -213,7 +250,11 @@ export class UIController {
       hudScore: byId('hud-score'),
       hudComboWrap: byId('hud-combo-wrap'),
       hudCombo: byId('hud-combo'),
+      hudFreezeChip: byId('hud-freeze-chip'),
+      hudDayTag: byId('hud-day-tag'),
       hudDishCount: byId('hud-dish-count'),
+      stageProgressTrack: byId('stage-progress-track'),
+      stageProgressFill: byId('stage-progress-fill'),
       hudLives: byId('hud-lives'),
       btnSound: byId('btn-sound'),
       btnPause: byId('btn-pause'),
@@ -222,14 +263,27 @@ export class UIController {
       feverLabel: byId('fever-label'),
       bossBanner: byId('boss-banner'),
       bossName: byId('boss-name'),
+      bossCutsLeft: byId('boss-cuts-left'),
       bossTimer: byId('boss-timer'),
       bossHpFill: byId('boss-hp-fill'),
+      propBar: byId('prop-bar'),
+      propFreeze: byId('prop-freeze'),
+      propSlash: byId('prop-slash'),
+      propFever: byId('prop-fever'),
+      propBadgeFreeze: byId('prop-badge-freeze'),
+      propBadgeSlash: byId('prop-badge-slash'),
+      propBadgeFever: byId('prop-badge-fever'),
       titleOverlay: byId('title-overlay'),
       titleBtnKnife: byId('title-btn-knife'),
       titleBtnBook: byId('title-btn-book'),
       titleBtnSound: byId('title-btn-sound'),
       modeClassic: byId('mode-classic'),
+      modeClassicDesc: byId('mode-classic-desc'),
       modeZen: byId('mode-zen'),
+      dayPicker: byId('day-picker'),
+      btnDayPrev: byId('btn-day-prev'),
+      btnDayNext: byId('btn-day-next'),
+      dayPickerLabel: byId('day-picker-label'),
       btnStart: byId('btn-start'),
       bestScoreChip: byId('best-score-chip'),
       pauseOverlay: byId('pause-overlay'),
@@ -242,6 +296,25 @@ export class UIController {
       btnPauseKnife: byId('btn-pause-knife'),
       btnRestartFromPause: byId('btn-restart-from-pause'),
       btnHomeFromPause: byId('btn-home-from-pause'),
+      reviveOverlay: byId('revive-overlay'),
+      reviveDayTag: byId('revive-day-tag'),
+      reviveHeadline: byId('revive-headline'),
+      reviveSub: byId('revive-sub'),
+      reviveProgText: byId('revive-prog-text'),
+      reviveProgFill: byId('revive-prog-fill'),
+      btnReviveAd: byId('btn-revive-ad'),
+      btnReviveSkip: byId('btn-revive-skip'),
+      stageClearOverlay: byId('stageclear-overlay'),
+      clearDayBadge: byId('clear-day-badge'),
+      clearStars: byId('clear-stars'),
+      clearTitle: byId('clear-title'),
+      clearScore: byId('clear-score'),
+      clearTotalScore: byId('clear-total-score'),
+      clearCombo: byId('clear-combo'),
+      clearPerfect: byId('clear-perfect'),
+      clearNextHint: byId('clear-next-hint'),
+      btnNextDay: byId('btn-next-day'),
+      btnClearHome: byId('btn-clear-home'),
       knifeOverlay: byId('knife-overlay'),
       knifeGrid: byId('knife-grid'),
       btnCloseKnife: byId('btn-close-knife'),
@@ -257,6 +330,7 @@ export class UIController {
       statSlices: byId('stat-slices'),
       statMaxCombo: byId('stat-max-combo'),
       statPerfect: byId('stat-perfect'),
+      btnRetryGold: byId('btn-retry-gold'),
       btnRetry: byId('btn-retry'),
       btnResultHome: byId('btn-result-home'),
       zenBar: byId('zen-bar'),
@@ -290,12 +364,39 @@ export class UIController {
 
     this.els.btnResume.addEventListener('click', () => this.engine.resumeGame());
     this.els.btnRestartFromPause.addEventListener('click', () =>
-      this.engine.startNewGame(this.engine.getMode(), false)
+      this.engine.getMode() === 'classic'
+        ? this.engine.retryCurrentDay(false)
+        : this.engine.startNewGame('zen', false)
     );
     this.els.btnHomeFromPause.addEventListener('click', () => this.engine.setupTitleScene());
 
+    // 标题页营业天数切换
+    this.els.btnDayPrev.addEventListener('click', () =>
+      this.engine.selectDay(this.engine.save.currentDay - 1)
+    );
+    this.els.btnDayNext.addEventListener('click', () =>
+      this.engine.selectDay(this.engine.save.currentDay + 1)
+    );
+
+    // 底部 3 大救命道具槽（免费库存 / 激励视频）
+    this.els.propFreeze.addEventListener('click', () => void this.engine.useProp('freeze'));
+    this.els.propSlash.addEventListener('click', () => void this.engine.useProp('slash'));
+    this.els.propFever.addEventListener('click', () => void this.engine.useProp('fever'));
+
+    // 临门一脚复活弹窗
+    this.els.btnReviveAd.addEventListener('click', () => void this.engine.requestRevive());
+    this.els.btnReviveSkip.addEventListener('click', () => this.engine.declineRevive());
+
+    // 营业过关庆祝弹窗
+    this.els.btnNextDay.addEventListener('click', () => this.engine.startNextDay());
+    this.els.btnClearHome.addEventListener('click', () => this.engine.setupTitleScene());
+
+    // 失败结算（普通重战 / 免费试用狂热金刀重战）
+    this.els.btnRetryGold.addEventListener('click', () => void this.engine.requestStarterFeverRetry());
     this.els.btnRetry.addEventListener('click', () =>
-      this.engine.startNewGame(this.engine.getMode(), false)
+      this.engine.getMode() === 'classic'
+        ? this.engine.retryCurrentDay(false)
+        : this.engine.startNewGame('zen', false)
     );
     this.els.btnResultHome.addEventListener('click', () => this.engine.setupTitleScene());
 
@@ -436,6 +537,8 @@ export class UIController {
       this.els.titleOverlay.classList.toggle('hidden', snap.phase !== 'title');
       this.els.hud.classList.toggle('hidden', snap.phase === 'title');
       this.els.pauseOverlay.classList.toggle('hidden', snap.phase !== 'paused');
+      this.els.reviveOverlay.classList.toggle('hidden', snap.phase !== 'revive');
+      this.els.stageClearOverlay.classList.toggle('hidden', snap.phase !== 'stageclear');
       this.els.gameoverOverlay.classList.toggle('hidden', snap.phase !== 'gameover');
 
       if (snap.phase === 'playing') {
@@ -443,9 +546,35 @@ export class UIController {
         this.els.bookOverlay.classList.add('hidden');
       }
 
+      if (snap.phase === 'revive') {
+        const remain = Math.max(1, snap.targetDishes - snap.stageDishes);
+        const pct = Math.min(99, Math.round((snap.stageDishes / Math.max(1, snap.targetDishes)) * 100));
+        this.els.reviveDayTag.textContent = `Day ${snap.day} · 剩余复活 ${snap.maxRevives - snap.reviveUsed} 次`;
+        this.els.reviveHeadline.textContent = snap.boss
+          ? `章鱼王只差 ${snap.boss.cutsLeft} 刀！`
+          : `只差 ${remain} 单就过关！`;
+        this.els.reviveSub.textContent =
+          pct >= 55 ? '都已经切这么多了，现在放弃太可惜！' : '续命后直接清空炸弹与黑墨，轻松翻盘';
+        this.els.reviveProgText.textContent = `${snap.stageDishes} / ${snap.targetDishes} 单 (${pct}%)`;
+        this.els.reviveProgFill.style.width = `${Math.max(6, pct)}%`;
+      }
+
+      if (snap.phase === 'stageclear') {
+        const stars = snap.lives >= 3 ? '★★★' : snap.lives === 2 ? '★★☆' : '★☆☆';
+        this.els.clearDayBadge.textContent = `Day ${snap.day} 营业达成`;
+        this.els.clearStars.textContent = stars;
+        this.els.clearTitle.textContent = `${snap.dayTitle} · 圆满打烊！`;
+        this.els.clearScore.textContent = snap.stageScore.toLocaleString('zh-CN');
+        this.els.clearTotalScore.textContent = snap.score.toLocaleString('zh-CN');
+        this.els.clearCombo.textContent = `x${snap.maxCombo}`;
+        this.els.clearPerfect.textContent = String(snap.perfectCount);
+        this.els.clearNextHint.textContent = snap.nextDayHint || '明天迎来更高挑战！';
+        this.els.btnNextDay.textContent = `进入 Day ${snap.day + 1} 营业`;
+      }
+
       if (snap.phase === 'gameover') {
         const { rank, badge } = getChefRank(snap.score, snap.dishes);
-        this.els.resultBadge.textContent = badge;
+        this.els.resultBadge.textContent = `Day ${snap.day} · ${badge}`;
         this.els.resultRank.textContent = rank;
         this.els.resultScore.textContent = snap.score.toLocaleString('zh-CN');
         this.els.resultNewBest.classList.toggle('hidden', !snap.isNewBest);
@@ -453,18 +582,57 @@ export class UIController {
         this.els.statSlices.textContent = String(snap.slices);
         this.els.statMaxCombo.textContent = `x${snap.maxCombo}`;
         this.els.statPerfect.textContent = String(snap.perfectCount);
+        this.els.btnRetryGold.classList.toggle('hidden', snap.mode !== 'classic');
+        this.els.btnRetryGold.innerHTML = `<span class="play-tri">▶</span> 免费试用【狂热金刀】重战 Day ${snap.day}`;
+        this.els.btnRetry.textContent = `普通重战 Day ${snap.day}`;
       }
     }
 
-    // 标题页模式高亮与最高分
+    // 标题页模式、营业天数选择与最高分
     this.els.modeClassic.classList.toggle('active', snap.mode === 'classic');
     this.els.modeClassic.setAttribute('aria-selected', String(snap.mode === 'classic'));
+    this.els.modeClassicDesc.textContent = `Day ${snap.day} · ${snap.dayTitle}`;
     this.els.modeZen.classList.toggle('active', snap.mode === 'zen');
     this.els.modeZen.setAttribute('aria-selected', String(snap.mode === 'zen'));
     this.els.bestScoreChip.textContent = `最高 ${snap.bestScore.toLocaleString('zh-CN')}`;
+    this.els.btnStart.textContent =
+      snap.mode === 'classic' ? `开切 · Day ${snap.day}` : '进入禅意切菜';
 
-    // 禅意模式快捷栏
+    const showPicker = snap.mode === 'classic' && snap.bestDay > 1;
+    this.els.dayPicker.classList.toggle('hidden', !showPicker);
+    if (showPicker) {
+      this.els.dayPickerLabel.textContent = `D${snap.day}`;
+      this.els.btnDayPrev.disabled = snap.day <= 1;
+      this.els.btnDayNext.disabled = snap.day >= snap.bestDay;
+    }
+
+    // 底部道具槽（闯关专属）与禅意栏
+    this.els.propBar.classList.toggle('hidden', !(snap.phase === 'playing' && snap.mode === 'classic'));
     this.els.zenBar.classList.toggle('hidden', !(snap.phase === 'playing' && snap.mode === 'zen'));
+
+    // 刷新 3 大救命道具库存/广告角标与智能危机高亮
+    const syncProp = (id: PropId, btn: HTMLButtonElement, badge: HTMLElement) => {
+      const count = snap.props[id];
+      if (count > 0) {
+        badge.textContent = String(count);
+        badge.classList.remove('ad-mode');
+      } else {
+        badge.textContent = '▶ 免费';
+        badge.classList.add('ad-mode');
+      }
+      btn.classList.toggle('urgent', snap.urgentProps[id]);
+    };
+    syncProp('freeze', this.els.propFreeze, this.els.propBadgeFreeze);
+    syncProp('slash', this.els.propSlash, this.els.propBadgeSlash);
+    syncProp('fever', this.els.propFever, this.els.propBadgeFever);
+
+    // 急冻倒计时小胶囊
+    if (snap.freezeTimer > 0.05) {
+      this.els.hudFreezeChip.classList.remove('hidden');
+      this.els.hudFreezeChip.textContent = `❄ ${snap.freezeTimer.toFixed(1)}s`;
+    } else {
+      this.els.hudFreezeChip.classList.add('hidden');
+    }
 
     // 得分跳动动画
     if (snap.score !== this.lastScore) {
@@ -475,8 +643,21 @@ export class UIController {
       this.els.hudScore.classList.add('pop');
     }
 
-    // 出餐数
-    this.els.hudDishCount.textContent = String(snap.dishes);
+    // 营业天数与出餐进度
+    if (snap.mode === 'classic') {
+      this.els.hudDayTag.classList.remove('hidden');
+      this.els.hudDayTag.textContent = snap.isRushHour ? `🔥 D${snap.day}` : `Day ${snap.day}`;
+      this.els.hudDayTag.classList.toggle('rush', snap.isRushHour);
+      this.els.hudDishCount.textContent = `${snap.stageDishes}/${snap.targetDishes}`;
+      this.els.stageProgressTrack.classList.remove('hidden');
+      const pct = Math.min(100, Math.round((snap.stageDishes / Math.max(1, snap.targetDishes)) * 100));
+      this.els.stageProgressFill.style.width = `${pct}%`;
+      this.els.stageProgressFill.classList.toggle('rush', snap.isRushHour);
+    } else {
+      this.els.hudDayTag.classList.add('hidden');
+      this.els.stageProgressTrack.classList.add('hidden');
+      this.els.hudDishCount.textContent = String(snap.dishes);
+    }
 
     // 连击胶囊
     if (snap.combo !== this.lastCombo) {
@@ -523,6 +704,7 @@ export class UIController {
     if (snap.boss) {
       this.els.bossBanner.classList.remove('hidden');
       this.els.bossName.textContent = snap.boss.name;
+      this.els.bossCutsLeft.textContent = `剩 ${snap.boss.cutsLeft} 刀`;
       this.els.bossTimer.textContent = `${snap.boss.timeLeft.toFixed(1)}s`;
       this.els.bossHpFill.style.width = `${Math.round(snap.boss.ratio * 100)}%`;
     } else {

@@ -12,7 +12,7 @@
     <meta name="apple-mobile-web-app-title" content="弹弹主厨" />
     <meta
       name="description"
-      content="俯视视角 Q 弹食材切割解压小游戏：切开活跳小章鱼、晶莹果冻、三文鱼与草莓大福！"
+      content="俯视视角 Q 弹食材切割解压小游戏：营业闯关、冰冻硬壳、VIP 控刀、救命道具与 14 种 Q 弹食材！"
     />
     <title>弹弹主厨 · Squishy Chef</title>
     <link
@@ -32,19 +32,26 @@
             <span class="pill-label">得分</span>
             <span id="hud-score" class="score-value">0</span>
           </div>
-          <div id="hud-combo-wrap" class="combo-badge hidden">
-            <span id="hud-combo" class="combo-num">x2</span>
-            <span class="combo-text">连切</span>
+          <div class="hud-sub-badges">
+            <div id="hud-combo-wrap" class="combo-badge hidden">
+              <span id="hud-combo" class="combo-num">x2</span>
+              <span class="combo-text">连切</span>
+            </div>
+            <div id="hud-freeze-chip" class="freeze-chip hidden">❄ 10.0s</div>
           </div>
         </div>
 
         <div class="hud-center">
           <div id="hud-dishes" class="pill dishes-pill">
-            <svg class="dish-svg" viewBox="0 0 20 20" width="14" height="14" aria-hidden="true">
-              <ellipse cx="10" cy="11" rx="8" ry="5" fill="#fff7ea" stroke="#a6c2b5" stroke-width="1.5"/>
-              <ellipse cx="10" cy="10.8" rx="4.8" ry="2.6" fill="#d9e6df"/>
+            <span id="hud-day-tag" class="day-tag">Day 1</span>
+            <svg class="dish-svg" viewBox="0 0 20 20" width="13" height="13" aria-hidden="true">
+              <ellipse cx="10" cy="11" rx="8" ry="5" fill="#fff7ea" stroke="#a6c2b5" stroke-width="1.5" />
+              <ellipse cx="10" cy="10.8" rx="4.8" ry="2.6" fill="#d9e6df" />
             </svg>
-            <span id="hud-dish-count">0</span>
+            <span id="hud-dish-count">0/6</span>
+          </div>
+          <div id="stage-progress-track" class="stage-mini-track">
+            <div id="stage-progress-fill" class="stage-mini-fill"></div>
           </div>
           <div id="hud-lives" class="lives-row" aria-label="剩余生命"></div>
         </div>
@@ -74,12 +81,13 @@
           <span id="fever-label" class="fever-label">FEVER</span>
         </div>
 
-        <!-- BOSS 横幅（仅 BOSS 出现时显示） -->
+        <!-- BOSS 横幅 -->
         <div id="boss-banner" class="boss-banner hidden">
           <div class="boss-title-row">
             <span class="boss-crown">👑</span>
             <span id="boss-name">巨无霸章鱼王</span>
-            <span id="boss-timer" class="boss-timer">14.0s</span>
+            <span id="boss-cuts-left" class="boss-cuts">还差 10 刀</span>
+            <span id="boss-timer" class="boss-timer">12.0s</span>
           </div>
           <div class="boss-hp-track">
             <div id="boss-hp-fill" class="boss-hp-fill"></div>
@@ -87,32 +95,81 @@
         </div>
       </header>
 
-      <!-- 标题覆盖层（中间完全镂空，露出实时可滑切的 Q 弹大章鱼！） -->
+      <!-- 底部 3 大救命道具槽（营业闯关模式专属，用完看激励视频免费领！） -->
+      <nav id="prop-bar" class="prop-bar hidden" aria-label="厨师救命道具">
+        <button id="prop-freeze" class="prop-btn prop-freeze" type="button">
+          <span class="prop-badge" id="prop-badge-freeze">1</span>
+          <span class="prop-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#8be4ff" stroke-width="2.1" stroke-linecap="round">
+              <path d="M12 2v20M2 12h20M4.9 4.9l14.2 14.2M19.1 4.9L4.9 19.1" />
+              <circle cx="12" cy="12" r="2.6" fill="#d9f7ff" stroke="none" />
+            </svg>
+          </span>
+          <span class="prop-text">
+            <span class="prop-name">冰镇急冻</span>
+            <span class="prop-sub">暂停 10 秒</span>
+          </span>
+        </button>
+
+        <button id="prop-slash" class="prop-btn prop-slash" type="button">
+          <span class="prop-badge" id="prop-badge-slash">1</span>
+          <span class="prop-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="#ffe066">
+              <path d="M13 2L4 14h6l-1 8 11-13h-6.5L13 2z" />
+            </svg>
+          </span>
+          <span class="prop-text">
+            <span class="prop-name">厨神一闪</span>
+            <span class="prop-sub">全屏清场</span>
+          </span>
+        </button>
+
+        <button id="prop-fever" class="prop-btn prop-fever" type="button">
+          <span class="prop-badge" id="prop-badge-fever">1</span>
+          <span class="prop-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none">
+              <path d="M21 5Q14 4 7 11l3.5 3.5Q18 11 21 5z" fill="#ffe066" stroke="#fff7c2" stroke-width="1.3" />
+              <path d="M7 11l-4.5 4.5 3.5 3.5L10.5 14.5z" fill="#8f4f24" />
+            </svg>
+          </span>
+          <span class="prop-text">
+            <span class="prop-name">狂热金刀</span>
+            <span class="prop-sub">破冰 ×3 分</span>
+          </span>
+        </button>
+      </nav>
+
+      <!-- 禅意模式左下角快捷按钮 -->
+      <div id="zen-bar" class="zen-bar hidden">
+        <button id="btn-zen-wipe" class="pill-btn" type="button">
+          <svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true">
+            <rect x="2.5" y="4.5" width="15" height="11" rx="3.5" fill="#fcf8ef" stroke="#7eaec2" stroke-width="1.6" />
+            <path d="M7.5 4.5v11M12.5 4.5v11M2.5 10h15" stroke="#7eaec2" stroke-width="1.2" opacity="0.7" />
+          </svg>
+          擦砧板
+        </button>
+        <button id="btn-zen-octopus" class="pill-btn" type="button">
+          <svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true">
+            <circle cx="10" cy="8.5" r="5.5" fill="#ff6f6a" />
+            <path d="M5 12.5c.8 3 2.2 3.2 2.8 1 .8 2.8 2.2 3 2.8.8.8 2.2 2.2 2 2.8-.8.6 2.2 2 2 2.6-1" fill="none" stroke="#ff6f6a" stroke-width="2" stroke-linecap="round" />
+            <circle cx="8.2" cy="8.5" r="1" fill="#2b1612" />
+            <circle cx="11.8" cy="8.5" r="1" fill="#2b1612" />
+          </svg>
+          再来只章鱼
+        </button>
+      </div>
+
+      <!-- 标题覆盖层（中间完全镂空，露出实时可滑切的 Q 弹大章鱼） -->
       <section id="title-overlay" class="overlay title-overlay">
         <div class="title-top">
           <div class="title-actions">
-            <button
-              id="title-btn-knife"
-              class="pill-btn"
-              type="button"
-              aria-label="更换菜刀"
-            >
+            <button id="title-btn-knife" class="pill-btn" type="button" aria-label="更换菜刀">
               <span class="btn-dot"></span>刀具
             </button>
-            <button
-              id="title-btn-book"
-              class="pill-btn"
-              type="button"
-              aria-label="食材图鉴"
-            >
+            <button id="title-btn-book" class="pill-btn" type="button" aria-label="食材图鉴">
               图鉴
             </button>
-            <button
-              id="title-btn-sound"
-              class="icon-btn"
-              type="button"
-              aria-label="开关声音"
-            ></button>
+            <button id="title-btn-sound" class="icon-btn" type="button" aria-label="开关声音"></button>
           </div>
 
           <div class="brand-card">
@@ -124,30 +181,23 @@
 
         <div class="title-bottom">
           <div class="mode-switch" role="tablist" aria-label="游戏模式">
-            <button
-              id="mode-classic"
-              class="mode-btn active"
-              type="button"
-              role="tab"
-              aria-selected="true"
-            >
-              <span class="mode-name">疯狂出餐</span>
-              <span class="mode-desc">连击狂热 · 章鱼王</span>
+            <button id="mode-classic" class="mode-btn active" type="button" role="tab" aria-selected="true">
+              <span class="mode-name">营业闯关</span>
+              <span id="mode-classic-desc" class="mode-desc">Day 1 · 冰壳/VIP/BOSS</span>
             </button>
-            <button
-              id="mode-zen"
-              class="mode-btn"
-              type="button"
-              role="tab"
-              aria-selected="false"
-            >
+            <button id="mode-zen" class="mode-btn" type="button" role="tab" aria-selected="false">
               <span class="mode-name">禅意解压</span>
               <span class="mode-desc">无限时间 · 纯粹乱切</span>
             </button>
           </div>
 
           <div class="title-footer-row">
-            <button id="btn-start" class="primary-btn" type="button">直接开切</button>
+            <div id="day-picker" class="day-picker hidden" aria-label="选择营业天数">
+              <button id="btn-day-prev" class="day-arrow" type="button" aria-label="上一天">‹</button>
+              <span id="day-picker-label" class="day-picker-val">D1</span>
+              <button id="btn-day-next" class="day-arrow" type="button" aria-label="下一天">›</button>
+            </div>
+            <button id="btn-start" class="primary-btn" type="button">开切 · Day 1</button>
             <div id="best-score-chip" class="best-chip">最高 0</div>
           </div>
         </div>
@@ -185,8 +235,75 @@
           <div class="modal-actions">
             <button id="btn-resume" class="primary-btn" type="button">继续切菜</button>
             <button id="btn-pause-knife" class="secondary-btn" type="button">切换刀具</button>
-            <button id="btn-restart-from-pause" class="secondary-btn" type="button">重新开始</button>
+            <button id="btn-restart-from-pause" class="secondary-btn" type="button">重玩本关</button>
             <button id="btn-home-from-pause" class="ghost-btn" type="button">返回标题</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 临门一脚复活弹窗（核心激励视频点位！） -->
+      <section id="revive-overlay" class="overlay modal-overlay hidden" role="dialog" aria-modal="true">
+        <div class="modal-card revive-card">
+          <div id="revive-day-tag" class="result-badge revive-badge">Day 3 · 临门一脚</div>
+          <h2 id="revive-headline" class="revive-title">只差 2 单就过关！</h2>
+          <p id="revive-sub" class="modal-sub">现在放弃就得重切本关啦</p>
+
+          <div class="revive-progress-box">
+            <div class="revive-prog-row">
+              <span>本关营业进度</span>
+              <strong id="revive-prog-text">8 / 10 单 (80%)</strong>
+            </div>
+            <div class="revive-prog-track">
+              <div id="revive-prog-fill" class="revive-prog-fill"></div>
+            </div>
+          </div>
+
+          <div class="revive-perks">
+            <div class="perk-chip">❤️ 恢复 2 颗心</div>
+            <div class="perk-chip">⚡ 清空炸弹黑墨</div>
+            <div class="perk-chip">❄ 满耐心 + 3.5s 保护</div>
+          </div>
+
+          <div class="modal-actions">
+            <button id="btn-revive-ad" class="ad-gold-btn" type="button">
+              <span class="play-tri">▶</span> 看视频免费续命
+            </button>
+            <button id="btn-revive-skip" class="ghost-btn" type="button">放弃本关，直接结算</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 营业过关庆祝弹窗 -->
+      <section id="stageclear-overlay" class="overlay modal-overlay hidden" role="dialog" aria-modal="true">
+        <div class="modal-card result-card">
+          <div id="clear-day-badge" class="result-badge clear-badge">Day 1 营业达成</div>
+          <div id="clear-stars" class="stars-row" aria-label="星级评价">★★★</div>
+          <h2 id="clear-title" class="result-rank">元气开业 · 圆满打烊！</h2>
+
+          <div class="stats-grid">
+            <div class="stat-item">
+              <span class="stat-val" id="clear-score">0</span>
+              <span class="stat-key">本关得分</span>
+            </div>
+            <div class="stat-item">
+              <span class="stat-val" id="clear-total-score">0</span>
+              <span class="stat-key">累计总分</span>
+            </div>
+            <div class="stat-item">
+              <span class="stat-val" id="clear-combo">x0</span>
+              <span class="stat-key">最高连切</span>
+            </div>
+            <div class="stat-item">
+              <span class="stat-val" id="clear-perfect">0</span>
+              <span class="stat-key">刀工暴击</span>
+            </div>
+          </div>
+
+          <div id="clear-next-hint" class="next-hint-box">明天解锁：🧊 冰冻硬壳 & 🐡 游走河豚</div>
+
+          <div class="modal-actions">
+            <button id="btn-next-day" class="primary-btn" type="button">进入 Day 2 营业</button>
+            <button id="btn-clear-home" class="secondary-btn" type="button">返回砧板</button>
           </div>
         </div>
       </section>
@@ -210,12 +327,12 @@
             <h2 class="modal-title">Q 弹食材图鉴</h2>
             <button id="btn-close-book" class="close-x" type="button" aria-label="关闭">✕</button>
           </div>
-          <p class="modal-sub">每种食材都有专属剖面纹理与弹性手感</p>
+          <p class="modal-sub">14 种 Q 弹食材 × 6 类差异化切割手感</p>
           <div id="book-grid" class="book-grid"></div>
         </div>
       </section>
 
-      <!-- 结算弹层 -->
+      <!-- 结算弹层（含失败后「免费试用狂热金刀重战」激励视频入口！） -->
       <section id="gameover-overlay" class="overlay modal-overlay hidden" role="dialog" aria-modal="true">
         <div class="modal-card result-card">
           <div id="result-badge" class="result-badge">今日打烊</div>
@@ -229,7 +346,7 @@
           <div class="stats-grid">
             <div class="stat-item">
               <span class="stat-val" id="stat-dishes">0</span>
-              <span class="stat-key">出餐盘数</span>
+              <span class="stat-key">累计出餐</span>
             </div>
             <div class="stat-item">
               <span class="stat-val" id="stat-slices">0</span>
@@ -241,35 +358,44 @@
             </div>
             <div class="stat-item">
               <span class="stat-val" id="stat-perfect">0</span>
-              <span class="stat-key">完美刀工</span>
+              <span class="stat-key">刀工暴击</span>
             </div>
           </div>
 
           <div class="modal-actions">
-            <button id="btn-retry" class="primary-btn" type="button">再来一局</button>
+            <button id="btn-retry-gold" class="ad-gold-btn" type="button">
+              <span class="play-tri">▶</span> 免费试用【狂热金刀】重战
+            </button>
+            <button id="btn-retry" class="primary-btn" type="button">普通重战本关</button>
             <button id="btn-result-home" class="secondary-btn" type="button">返回砧板</button>
           </div>
         </div>
       </section>
 
-      <!-- 禅意模式左下角快捷按钮（切完随时手动擦板/返回） -->
-      <div id="zen-bar" class="zen-bar hidden">
-        <button id="btn-zen-wipe" class="pill-btn" type="button">
-          <svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true">
-            <rect x="2.5" y="4.5" width="15" height="11" rx="3.5" fill="#fcf8ef" stroke="#7eaec2" stroke-width="1.6"/>
-            <path d="M7.5 4.5v11M12.5 4.5v11M2.5 10h15" stroke="#7eaec2" stroke-width="1.2" opacity="0.7"/>
-          </svg>
-          擦砧板
-        </button>
-        <button id="btn-zen-octopus" class="pill-btn" type="button">
-          <svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true">
-            <circle cx="10" cy="8.5" r="5.5" fill="#ff6f6a"/>
-            <path d="M5 12.5c.8 3 2.2 3.2 2.8 1 .8 2.8 2.2 3 2.8.8.8 2.2 2.2 2 2.8-.8.6 2.2 2 2 2.6-1" fill="none" stroke="#ff6f6a" stroke-width="2" stroke-linecap="round"/>
-            <circle cx="8.2" cy="8.5" r="1" fill="#2b1612"/><circle cx="11.8" cy="8.5" r="1" fill="#2b1612"/>
-          </svg>
-          再来只章鱼
-        </button>
-      </div>
+      <!-- 模拟激励视频广告弹窗（Web 试玩版演示，上线时在 ads.ts 替换为 wx/tt 视频 SDK） -->
+      <section id="ad-overlay" class="overlay ad-overlay hidden" role="dialog" aria-modal="true">
+        <div class="ad-card">
+          <div class="ad-topbar">
+            <span class="ad-pill">模拟激励广告 · DEMO</span>
+            <span id="ad-countdown" class="ad-countdown">3s 后领奖</span>
+            <button id="btn-ad-close" class="ad-close-btn" type="button">放弃奖励</button>
+          </div>
+
+          <div class="ad-stage">
+            <div class="ad-glow"></div>
+            <div id="ad-tag" class="ad-tag">道具补给</div>
+            <h3 id="ad-reward-title" class="ad-title">领取奖励</h3>
+            <p id="ad-copy" class="ad-copy"></p>
+            <div class="ad-sdk-note">正式上线时在 <code>src/game/ads.ts</code> 一键接入微信/抖音激励视频 SDK</div>
+          </div>
+
+          <div class="ad-progress-track">
+            <div id="ad-progress-fill" class="ad-progress-fill"></div>
+          </div>
+
+          <button id="btn-ad-claim" class="ad-gold-btn hidden" type="button">立即领取奖励</button>
+        </div>
+      </section>
     </div>
 
     <script type="module" src="/src/main.ts"></script>

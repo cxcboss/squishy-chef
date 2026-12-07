@@ -101,6 +101,8 @@ export class EffectsManager {
   public inkBlots: InkBlot[] = [];
   public oozePuddles: OozePuddle[] = [];
   public cheeseStrands: CheeseStrand[] = [];
+  /** ⚡ 厨神一闪全屏斩击动画进度 0..1（0 表示未激活） */
+  public megaSlashLife = 0;
   public wipe: ClothWipe = {
     active: false,
     progress: 0,
@@ -132,6 +134,7 @@ export class EffectsManager {
     this.inkBlots.length = 0;
     this.oozePuddles.length = 0;
     this.cheeseStrands.length = 0;
+    this.megaSlashLife = 0;
     this.wipe.active = false;
     this.wipe.wetSheenLife = 0;
     this.clearStains();
@@ -588,6 +591,108 @@ export class EffectsManager {
     }
   }
 
+  /**
+   * 🧊 敲击/击碎冰冻硬壳特效（shattered=true 时 16 块冰晶炸裂四溅！）
+   */
+  public spawnIceHit(x: number, y: number, shattered: boolean): void {
+    const count = shattered ? 18 : 7;
+    for (let i = 0; i < count; i++) {
+      if (this.particles.length > 340) break;
+      const a = randRange(0, TAU);
+      const sp = randRange(shattered ? 110 : 70, shattered ? 340 : 190);
+      const life = randRange(0.32, shattered ? 0.68 : 0.45);
+      this.particles.push({
+        x: x + randRange(-14, 14),
+        y: y + randRange(-14, 14),
+        vx: Math.cos(a) * sp,
+        vy: Math.sin(a) * sp,
+        z: randRange(8, 22),
+        vz: randRange(130, shattered ? 310 : 200),
+        size: randRange(shattered ? 4.5 : 3.0, shattered ? 9.2 : 5.6),
+        color: i % 3 === 0 ? '#ffffff' : i % 2 === 0 ? '#a8e6ff' : '#64d2ff',
+        alpha: 0.96,
+        life,
+        maxLife: life,
+        kind: 'crystal',
+        angle: randRange(0, TAU),
+        angVel: randRange(-14, 14),
+      });
+    }
+    this.particles.push({
+      x,
+      y,
+      vx: 0,
+      vy: 0,
+      z: 8,
+      vz: 0,
+      size: shattered ? 24 : 11,
+      color: '#bfefff',
+      alpha: shattered ? 0.9 : 0.65,
+      life: shattered ? 0.32 : 0.2,
+      maxLife: shattered ? 0.32 : 0.2,
+      kind: 'ring',
+      angle: 0,
+      angVel: 0,
+    });
+  }
+
+  /**
+   * 👑 VIP 过切作废的灰烟碎渣反馈
+   */
+  public spawnOvercutFail(x: number, y: number): void {
+    for (let i = 0; i < 14; i++) {
+      const a = randRange(0, TAU);
+      const sp = randRange(50, 175);
+      this.particles.push({
+        x,
+        y,
+        vx: Math.cos(a) * sp,
+        vy: Math.sin(a) * sp,
+        z: 8,
+        vz: randRange(60, 150),
+        size: randRange(8, 16),
+        color: i % 2 === 0 ? '#6e5a52' : '#9c8578',
+        alpha: 0.85,
+        life: randRange(0.4, 0.72),
+        maxLife: 0.72,
+        kind: 'steam',
+        angle: a,
+        angVel: randRange(-3, 3),
+      });
+    }
+  }
+
+  /**
+   * ⚡ 触发厨神一闪全屏斩击光带
+   */
+  public triggerMegaSlash(): void {
+    this.megaSlashLife = 0.52;
+    this.spawnConfetti(WORLD.width * 0.5, WORLD.board.y + WORLD.board.h * 0.45, 32);
+  }
+
+  /**
+   * ❄️ 急冻状态期间飘落轻盈冰晶微雪
+   */
+  public spawnSnowflake(): void {
+    if (this.particles.length > 260) return;
+    this.particles.push({
+      x: randRange(WORLD.board.x + 12, WORLD.board.x + WORLD.board.w - 12),
+      y: randRange(WORLD.board.y + 12, WORLD.board.y + WORLD.board.h - 12),
+      vx: randRange(-14, 14),
+      vy: randRange(12, 34),
+      z: 22,
+      vz: 0,
+      size: randRange(2.4, 4.4),
+      color: '#e8f9ff',
+      alpha: 0.82,
+      life: 0.9,
+      maxLife: 0.9,
+      kind: 'spark',
+      angle: randRange(0, TAU),
+      angVel: 2.6,
+    });
+  }
+
   public spawnPokeRipple(x: number, y: number, color: string): void {
     this.particles.push({
       x,
@@ -919,6 +1024,10 @@ export class EffectsManager {
       } else {
         b.alpha = Math.min(0.76, (b.life / b.maxLife) * 1.15);
       }
+    }
+
+    if (this.megaSlashLife > 0) {
+      this.megaSlashLife = Math.max(0, this.megaSlashLife - dt);
     }
 
     if (this.wipe.wetSheenLife > 0) {

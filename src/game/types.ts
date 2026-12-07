@@ -2,9 +2,19 @@
  * 游戏核心类型定义与全局常量（次世代 2.5D 穹顶软体版）
  */
 
+import type { AdStatsMap } from './ads';
+
 export type GameMode = 'classic' | 'zen';
 
-export type GamePhase = 'title' | 'playing' | 'paused' | 'gameover';
+export type GamePhase = 'title' | 'playing' | 'paused' | 'revive' | 'stageclear' | 'gameover';
+
+export type PropId = 'freeze' | 'slash' | 'fever';
+
+export interface PropInventory {
+  freeze: number;
+  slash: number;
+  fever: number;
+}
 
 export type FoodId =
   | 'octopus'
@@ -325,6 +335,15 @@ export interface SlicePiece {
   breathPhase: number;
   /** 切开溏心蛋后是否已放出蛋黄流心 */
   oozeTriggered?: boolean;
+  /** 🧊 冰冻硬壳剩余敲击次数（0 表示无冰壳/已破冰；>0 时滑切会弹刀，需先连点敲碎） */
+  iceHp: number;
+  iceMaxHp: number;
+  /** 敲冰/弹刀瞬间冰壳闪烁强度 0..1 */
+  iceFlash: number;
+  /** 👑 金边 VIP 精准单标记（不画虚线，但切够刀数后需立刻停刀！） */
+  isVip: boolean;
+  /** 游走河豚绕圈相位 */
+  stalkPhase: number;
 }
 
 export interface DishGroup {
@@ -342,6 +361,12 @@ export interface DishGroup {
   finishDelay: number;
   isBoss: boolean;
   isHazard: boolean;
+  /** 👑 金边 VIP 精准刀数订单 */
+  isVip: boolean;
+  /** VIP 切够后的一小段防同一刀尾端误判保护（秒） */
+  vipGraceTimer: number;
+  /** 游走河豚是否主动贴近食材 */
+  hazardStalk: boolean;
   inkTimer: number;
   pieceCount: number;
 }
@@ -436,7 +461,14 @@ export interface SaveData {
   bestScore: number;
   bestDishes: number;
   bestCombo: number;
+  /** 已解锁/最高到达的营业天数 */
+  currentDay: number;
+  bestDay: number;
   totalSlices: number;
+  /** 局内免费道具库存（新号每样送 1 次体验，用完后看激励广告免费领） */
+  props: PropInventory;
+  /** 累计激励广告埋点统计 */
+  adStats?: AdStatsMap;
   discoveredFoods: FoodId[];
   settings: GameSettings;
 }
@@ -444,8 +476,25 @@ export interface SaveData {
 export interface HudSnapshot {
   phase: GamePhase;
   mode: GameMode;
+  day: number;
+  dayTitle: string;
+  daySubtitle: string;
+  nextDayHint: string;
+  targetDishes: number;
+  stageDishes: number;
+  isRushHour: boolean;
+  freezeTimer: number;
+  reviveUsed: number;
+  maxRevives: number;
+  /** 本关连败次数（≥1 时提供“免费试用狂热金刀开局”激励广告按钮） */
+  failStreak: number;
+  props: PropInventory;
+  /** 智能危机高亮（提醒玩家最合适的救命道具） */
+  urgentProps: Record<PropId, boolean>;
   score: number;
+  stageScore: number;
   bestScore: number;
+  bestDay: number;
   isNewBest: boolean;
   dishes: number;
   slices: number;
@@ -459,6 +508,7 @@ export interface HudSnapshot {
   boss: {
     name: string;
     ratio: number;
+    cutsLeft: number;
     timeLeft: number;
   } | null;
 }
