@@ -239,6 +239,39 @@ export class SoundEngine {
       src.stop(now + 0.08);
     }
 
+    if (material === 'ooze') {
+      // 爆浆溏心蛋专属：柔和蛋白破口 + 浓稠暖滑「咕叽」气泡滑音
+      const goo = ctx.createOscillator();
+      goo.type = 'sine';
+      goo.frequency.setValueAtTime(360 * pitchJitter, now);
+      goo.frequency.exponentialRampToValueAtTime(165 * pitchJitter, now + 0.08);
+      goo.frequency.exponentialRampToValueAtTime(280 * pitchJitter, now + 0.16);
+      const gg = ctx.createGain();
+      gg.gain.setValueAtTime(0.0001, now);
+      gg.gain.linearRampToValueAtTime(0.22, now + 0.015);
+      gg.gain.exponentialRampToValueAtTime(0.0001, now + 0.2);
+      goo.connect(gg);
+      gg.connect(this.sfxBus);
+      goo.start(now);
+      goo.stop(now + 0.21);
+
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'bandpass';
+      lp.frequency.setValueAtTime(950 * pitchJitter, now + 0.02);
+      lp.frequency.exponentialRampToValueAtTime(480, now + 0.14);
+      lp.Q.value = 3.5;
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(0.18, now + 0.02);
+      ng.gain.exponentialRampToValueAtTime(0.0001, now + 0.15);
+      src.connect(lp);
+      lp.connect(ng);
+      ng.connect(this.sfxBus);
+      src.start(now + 0.02);
+      src.stop(now + 0.16);
+    }
+
     if (material === 'wet') {
       // 章鱼触手绷断小 pop 气泡音
       const pop = ctx.createOscillator();
@@ -437,6 +470,27 @@ export class SoundEngine {
     src.connect(lp);
     src.start(now);
     src.stop(now + 0.3);
+  }
+
+  /**
+   * 芝士烤年糕拉丝绷断时的轻脆「啪叽」粘弹音
+   */
+  public playCheeseSnap(): void {
+    if (!this.sfxEnabled || !this.ctx || !this.sfxBus) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    const base = randRange(440, 560);
+    osc.frequency.setValueAtTime(base, now);
+    osc.frequency.exponentialRampToValueAtTime(base * 1.9, now + 0.032);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.085, now);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.045);
+    osc.connect(g);
+    g.connect(this.sfxBus);
+    osc.start(now);
+    osc.stop(now + 0.05);
   }
 
   public playInkSquirt(): void {

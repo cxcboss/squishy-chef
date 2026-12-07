@@ -15,12 +15,7 @@ import {
   type Tentacle,
   type Vec2,
 } from './types';
-import {
-  clamp,
-  pointToSegmentDist,
-  randRange,
-  undirectedAngleDiff,
-} from './math';
+import { clamp, randRange, undirectedAngleDiff } from './math';
 import { pointInPolygon } from './polygon';
 import { FOOD_RECIPES, KNIFE_SKINS, pickNextFood } from './recipes';
 import {
@@ -41,7 +36,7 @@ import { SoundEngine } from './audio';
 import { buildProceduralTextures, type ProceduralTextures } from './textures';
 import { GameRenderer } from './renderer';
 
-const SAVE_KEY = 'squishy_chef_save_v1';
+const SAVE_KEY = 'squishy_chef_save_v2';
 
 interface ActivePointer {
   id: number;
@@ -116,9 +111,6 @@ export function writeSaveData(data: SaveData): void {
   }
 }
 
-/**
- * 评定结算主厨段位
- */
 export function getChefRank(score: number, dishes: number): { rank: string; badge: string } {
   if (score >= 4200 || dishes >= 24) return { rank: '传说弹弹厨神', badge: '满堂喝彩' };
   if (score >= 2500 || dishes >= 16) return { rank: '米其林三星主厨', badge: '刀工封神' };
@@ -128,10 +120,45 @@ export function getChefRank(score: number, dishes: number): { rank: string; badg
 }
 
 /**
- * 《弹弹主厨》主游戏引擎
- * - 固定步长 60Hz 物理模拟 + 真实顿帧（不阻塞输入缓冲！）
- * - 支持手机多指触控滑切、桌面鼠标拖拽滑切、轻点戳一戳 Q 弹反馈
- * - 事件驱动通知 HUD 更新，避免 DOM 每帧轮询抖动
+ * 评定无虚线自由切割的特色刀工奖励（不束缚玩家，但切得好就给惊喜暴击！）
+ */
+export function evaluateCraftBonus(
+  recipeId: FoodId,
+  group: DishGroup,
+  balanceRatio: number,
+  distToOrigCenter: number,
+  cutAngle: number,
+  generation: number
+): string | null {
+  const recipe = FOOD_RECIPES[recipeId];
+  if (group.state === 'finishing') return null;
+
+  if (recipe.id === 'onsen_egg' && generation === 0 && distToOrigCenter < recipe.rx * 0.45) {
+    return '爆浆流心!';
+  }
+  if (recipe.id === 'cheese_mochi' && generation <= 1 && balanceRatio >= 0.48) {
+    return '香浓拉丝!';
+  }
+  if (recipe.goalKind === 'even_split' && generation === 0 && balanceRatio >= 0.68) {
+    return recipe.id === 'daifuku' ? '完美露草莓!' : '完美均分!';
+  }
+  if (recipe.goalKind === 'burst' && generation === 0 && balanceRatio >= 0.62) {
+    return '爽脆爆汁!';
+  }
+  if (recipe.goalKind === 'dice' && group.cutAngles.length >= 1) {
+    const hasCross = group.cutAngles.some((prev) => undirectedAngleDiff(prev, cutAngle) > 0.95);
+    if (hasCross && group.craftBonusCount === 0) {
+      return recipe.id === 'tofu' ? '豆腐花刀!' : '十字碎晶!';
+    }
+  }
+  if (recipe.goalKind === 'slices' && balanceRatio >= 0.56 && generation <= 1) {
+    return recipe.id === 'salmon' ? '完美刺身!' : recipe.id === 'shrimp' ? '弹牙虾段!' : '匀称厚切!';
+  }
+  return null;
+}
+
+/**
+ * 《弹弹主厨》主游戏引擎（无虚线自由切割 + 差异化物理反馈版）
  */
 export class SquishyChefEngine {
   private canvas: HTMLCanvasElement;
@@ -184,7 +211,6 @@ export class SquishyChefEngine {
   private garnishes: PlatedGarnish[] = [];
   private servePlatePop = 0;
 
-  /** 创伤衰减震屏（平滑正弦采样，绝不随机抖动刺眼） */
   private trauma = 0;
   private shakeClock = 0;
   private damageFlash = 0;
@@ -200,6 +226,8 @@ export class SquishyChefEngine {
     visible: false,
     chopDip: 0,
     hideTimer: 0,
+    stainColor: '#ff8a84',
+    stainAlpha: 0,
   };
 
   public save: SaveData;
@@ -222,7 +250,6 @@ export class SquishyChefEngine {
     this.setupTitleScene();
     this.emitHud(true);
 
-    // 暴露调试钩子（仅用于 Playwright 自动化试玩检验）
     (window as unknown as { __squishyChef?: unknown }).__squishyChef = {
       getState: () => ({
         phase: this.phase,
@@ -243,8 +270,12 @@ export class SquishyChefEngine {
           generation: p.generation,
           isMainBody: p.isMainBody,
           serving: p.serving,
+          topLagX: p.topLagX,
+          tipReveal: p.tipReveal,
         })),
         tentacles: this.tentacles.length,
+        oozePuddles: this.effects.oozePuddles.length,
+        cheeseStrands: this.effects.cheeseStrands.length,
         inkBlots: this.effects.inkBlots.length,
         wipeActive: this.effects.wipe.active,
         viewport: { scale: this.scale, offsetX: this.offsetX, offsetY: this.offsetY },
@@ -254,7 +285,11 @@ export class SquishyChefEngine {
         y: this.offsetY + wy * this.scale,
       }),
       spawnFood: (id: FoodId, x?: number, y?: number) => {
-        this.spawnDishNow(id, x, y);
+        this.spawnDishNow(id, x, y, 0, 0, 12, 0);
+      },
+      clearBoard: () => {
+        this.resetWorldObjects();
+        this.spawnTimer = 999;
       },
       triggerFever: () => this.activateFever(),
       triggerWipe: () => this.triggerManualWipe(),
@@ -317,9 +352,6 @@ export class SquishyChefEngine {
     });
   }
 
-  /**
-   * 标题画面：砧板中央放一只活生生、眼睛跟随指针的大章鱼，一刀滑过即无缝开局！
-   */
   public setupTitleScene(): void {
     this.phase = 'title';
     this.sound.setMusicState(false, false);
@@ -331,9 +363,9 @@ export class SquishyChefEngine {
 
     const gid = this.nextGroupId++;
     const cx = WORLD.board.x + WORLD.board.w * 0.5;
-    const cy = WORLD.board.y + WORLD.board.h * 0.51;
+    const cy = WORLD.board.y + WORLD.board.h * 0.5;
     const { piece, tentacles } = createFoodEntities('octopus', gid, cx, cy, {
-      z: 36,
+      z: 34,
       vz: 0,
       angle: 0,
       isTitleDemo: true,
@@ -345,7 +377,8 @@ export class SquishyChefEngine {
       recipeId: 'octopus',
       cutsDone: 0,
       requiredCuts: 1,
-      perfectCuts: 0,
+      craftBonusCount: 0,
+      cutAngles: [],
       patience: 9999,
       maxPatience: 9999,
       state: 'active',
@@ -358,9 +391,6 @@ export class SquishyChefEngine {
     this.emitHud(true);
   }
 
-  /**
-   * 开始新一局（keepDemoSlices=true 时保留玩家刚在标题页切开的章鱼碎块飞入盘中，超级丝滑！）
-   */
   public startNewGame(mode?: GameMode, keepDemoSlices = false): void {
     if (mode) this.mode = mode;
     this.sound.unlock();
@@ -389,8 +419,8 @@ export class SquishyChefEngine {
       this.nextFoodId = 'octopus';
       this.spawnTimer = 0.2;
     } else {
-      // 标题页刚切完小章鱼，第一道紧接着送草莓水晶果冻，紧接着三文鱼、大福、章鱼！
-      this.nextFoodId = 'strawberry_jelly';
+      // 刚切完标题页大章鱼，第一道紧接着送爆浆溏心蛋，惊喜感爆棚！
+      this.nextFoodId = 'onsen_egg';
       this.spawnTimer = 0.48;
       this.slices = 1;
       this.score = 30;
@@ -433,7 +463,6 @@ export class SquishyChefEngine {
       (g) => g.state === 'active' || g.state === 'entering'
     ).length;
     if (activeCount >= 3) {
-      // 禅意模式下若桌满，先优雅收走最早那盘
       const oldest = Array.from(this.groups.values()).find((g) => g.state === 'active');
       if (oldest) this.serveGroup(oldest, false);
     }
@@ -450,6 +479,7 @@ export class SquishyChefEngine {
     this.slashQueue.length = 0;
     this.effects.clearAll();
     this.hitStopTimer = 0;
+    this.activeBlade.stainAlpha = 0;
   }
 
   private markDiscovered(id: FoodId): void {
@@ -463,7 +493,6 @@ export class SquishyChefEngine {
     window.addEventListener('resize', () => this.resize());
     window.addEventListener('orientationchange', () => setTimeout(() => this.resize(), 120));
 
-    // 防止 iOS 橡皮筋滚动与双指缩放
     this.canvas.addEventListener(
       'touchstart',
       (e) => {
@@ -524,7 +553,6 @@ export class SquishyChefEngine {
       const speed = segDist / dt;
       p.movedDist += segDist;
 
-      // 实时添加刀光点（即便处于 hit-stop 也丝滑跟手！）
       const skin = KNIFE_SKINS[this.save.settings.knifeId];
       this.effects.addTrailPoint(e.pointerId, w.x, w.y, speed, skin);
 
@@ -537,14 +565,16 @@ export class SquishyChefEngine {
 
       if (speed > 760) {
         this.sound.playWhoosh(speed);
+        // 高速甩刀会轻轻甩掉刀面残留汁水
+        this.activeBlade.stainAlpha = Math.max(0, this.activeBlade.stainAlpha - dt * 1.4);
       }
 
-      // 顺手擦除章鱼墨汁
+      // 擦除章鱼墨汁 & 搅动流心蛋黄液洼涟漪！
       if (this.effects.rubInkAt(w.x, w.y)) {
         this.addScore(15);
       }
+      this.effects.disturbOozeAt(w.x, w.y);
 
-      // 将切割线段压入缓冲队列，保证微顿帧期间绝不吞掉输入！
       if (p.movedDist >= 8) {
         this.slashQueue.push({
           pointerId: e.pointerId,
@@ -556,7 +586,6 @@ export class SquishyChefEngine {
         });
       }
 
-      // 轻微刀刃压凹反馈（慢滑靠近时肉先凹进去）
       for (const piece of this.pieces) {
         if (!piece.serving && !piece.removing) {
           applyBladeIndent(piece, w.x, w.y, dx / dt, dy / dt);
@@ -571,7 +600,6 @@ export class SquishyChefEngine {
     const endPointer = (e: PointerEvent) => {
       const p = this.pointers.get(e.pointerId);
       if (p) {
-        // 如果只是轻点（未滑动切割），触发超解压的「戳一戳 duang」反馈！
         if (!p.slicedAnything && p.movedDist < 14 && (this.phase === 'playing' || this.phase === 'title')) {
           this.handlePoke(p.x, p.y);
         }
@@ -585,7 +613,6 @@ export class SquishyChefEngine {
     this.canvas.addEventListener('pointerup', endPointer);
     this.canvas.addEventListener('pointercancel', endPointer);
 
-    // 键盘快捷支持（Esc / P 暂停，Space 快速开始/重开）
     window.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' || e.key === 'p' || e.key === 'P') {
         if (this.phase === 'playing') this.pauseGame();
@@ -608,7 +635,6 @@ export class SquishyChefEngine {
 
     this.scale = Math.min(w / WORLD.width, h / WORLD.height);
     this.offsetX = (w - WORLD.width * this.scale) * 0.5;
-    // 在竖屏全面屏上稍微偏上（0.42），减少顶部 HUD 与传菜托盘之间的多余空白
     const extraH = h - WORLD.height * this.scale;
     this.offsetY = extraH > 40 ? extraH * 0.36 : extraH * 0.5;
   }
@@ -621,9 +647,6 @@ export class SquishyChefEngine {
     };
   }
 
-  /**
-   * 轻点食材「戳一戳」：发出 Q 弹波纹与可爱的 duang 声，章鱼眨眼惊吓！
-   */
   private handlePoke(wx: number, wy: number): void {
     for (let i = this.pieces.length - 1; i >= 0; i--) {
       const piece = this.pieces[i];
@@ -631,15 +654,22 @@ export class SquishyChefEngine {
       const local = worldToPieceLocal(piece, wx, wy);
       if (pointInPolygon(local.x, local.y, piece.vertices)) {
         const recipe = FOOD_RECIPES[piece.recipeId];
-        applyRadialBounce(piece, 0.85);
-        applyJiggleImpulse(piece, { x: wx, y: wy }, (piece.x - wx) * 4.5, (piece.y - wy) * 4.5, 68, 0.28);
-        piece.vz = Math.max(piece.vz, 120);
+        applyRadialBounce(piece, 0.92);
+        applyJiggleImpulse(
+          piece,
+          { x: wx, y: wy },
+          (piece.x - wx) * 5.2,
+          (piece.y - wy) * 5.2,
+          72,
+          0.28
+        );
+        piece.vz = Math.max(piece.vz, 125);
         if (recipe.isOctopus) {
           piece.mood = 'nervous';
           piece.moodTimer = 0.55;
         }
         this.effects.spawnPokeRipple(wx, wy, recipe.palette.juiceLight);
-        this.sound.playBounce(0.85, recipe.stiffness < 180);
+        this.sound.playBounce(0.88, recipe.stiffness < 180);
         this.sound.vibrate(6);
         return;
       }
@@ -667,19 +697,18 @@ export class SquishyChefEngine {
   private updateFrame(frameDt: number): void {
     if (this.phase === 'paused') return;
 
-    // 震屏、闪屏与跟手菜刀在真实时间衰减（即使 hit-stop 也保持顺滑）
     this.trauma = Math.max(0, this.trauma - frameDt * 2.4);
     this.shakeClock += frameDt * 38;
     this.damageFlash = Math.max(0, this.damageFlash - frameDt * 2.6);
     this.servePlatePop = Math.max(0, this.servePlatePop - frameDt * 4.2);
     this.activeBlade.chopDip = Math.max(0, this.activeBlade.chopDip - frameDt * 8.5);
+    this.activeBlade.stainAlpha = Math.max(0, this.activeBlade.stainAlpha - frameDt * 0.22);
 
     if (this.pointers.size === 0 && this.activeBlade.visible) {
       this.activeBlade.hideTimer -= frameDt;
       if (this.activeBlade.hideTimer <= 0) this.activeBlade.visible = false;
     }
 
-    // 处理缓冲的切割线段（绝不因顿帧丢失玩家操作！）
     if (this.slashQueue.length > 0 && (this.phase === 'playing' || this.phase === 'title')) {
       const queue = this.slashQueue.splice(0, this.slashQueue.length);
       for (const s of queue) {
@@ -687,14 +716,12 @@ export class SquishyChefEngine {
       }
     }
 
-    // 微顿帧（仅短暂停顿物理推进 22~46ms，刀光与星芒继续极慢呼吸以增强打击感）
     if (this.hitStopTimer > 0) {
       this.hitStopTimer = Math.max(0, this.hitStopTimer - frameDt);
-      this.effects.update(frameDt * 0.22);
+      this.effects.update(frameDt * 0.22, this.pieces);
       return;
     }
 
-    // 固定步长物理累加器
     this.accumulator += frameDt;
     let steps = 0;
     while (this.accumulator >= PHYSICS.fixedDt && steps < 4) {
@@ -703,18 +730,22 @@ export class SquishyChefEngine {
       steps++;
     }
 
-    // 节流推送 HUD（事件驱动 + BOSS/FEVER 倒计时平滑刷新）
     this.lastHudPush += frameDt;
-    if (this.hudDirty || (this.phase === 'playing' && (this.feverActive || this.hasActiveBoss()) && this.lastHudPush >= 0.08)) {
+    if (
+      this.hudDirty ||
+      (this.phase === 'playing' && (this.feverActive || this.hasActiveBoss()) && this.lastHudPush >= 0.08)
+    ) {
       this.emitHud(false);
     }
   }
 
   private stepSimulation(dt: number): void {
     this.simTime += dt;
-    this.effects.update(dt);
+    const snappedCheese = this.effects.update(dt, this.pieces);
+    if (snappedCheese) {
+      this.sound.playCheeseSnap();
+    }
 
-    // 1. 递菜助手动画
     for (let i = this.hands.length - 1; i >= 0; i--) {
       const hand = this.hands[i];
       hand.progress += dt / hand.duration;
@@ -727,17 +758,16 @@ export class SquishyChefEngine {
       }
     }
 
-    // 1.5 抹布扫过砧板时，给路过的食材施加轻柔 Q 弹微颤！
+    // 抹布扫过时轻推食材产生 Q 弹顶部摇摆！
     if (this.effects.wipe.active) {
       const sweepX = WORLD.board.x + this.effects.wipe.lastClearedX;
       for (const p of this.pieces) {
         if (!p.serving && !p.removing && Math.abs(p.x - sweepX) < 18) {
-          applyJiggleImpulse(p, { x: sweepX, y: p.y }, 28, 0, 56, 0.08);
+          applyJiggleImpulse(p, { x: sweepX, y: p.y }, 32, 0, 58, 0.09);
         }
       }
     }
 
-    // 2. 切块软体物理 & 落地 duang 声
     for (let i = this.pieces.length - 1; i >= 0; i--) {
       const piece = this.pieces[i];
       const bounce = stepPiecePhysics(piece, dt, this.simTime);
@@ -745,7 +775,6 @@ export class SquishyChefEngine {
         this.sound.playBounce(bounce * 0.72, piece.stiffness < 175);
       }
 
-      // 指针靠近章鱼时眼神变紧张！
       if (this.hoverWorld && piece.isMainBody && !piece.hasBeenCut && piece.mood === 'happy') {
         const recipe = FOOD_RECIPES[piece.recipeId];
         if (recipe.isOctopus) {
@@ -763,10 +792,8 @@ export class SquishyChefEngine {
       }
     }
 
-    // 3. 切块之间 Q 弹碰撞挤压
     resolvePieceCollisions(this.pieces);
 
-    // 4. 章鱼多节触手物理
     const hostMap = new Map<number, SlicePiece>();
     for (const p of this.pieces) {
       if (p.isMainBody && !p.serving && !p.removing) {
@@ -788,7 +815,6 @@ export class SquishyChefEngine {
 
     if (this.phase !== 'playing') return;
 
-    // 5. 连击窗口衰减
     if (this.combo > 0) {
       this.comboTimer -= dt;
       if (this.comboTimer <= 0) {
@@ -797,7 +823,6 @@ export class SquishyChefEngine {
       }
     }
 
-    // 6. FEVER 狂热状态倒计时
     if (this.feverActive) {
       this.feverTimer -= dt;
       this.fever = clamp((this.feverTimer / PHYSICS.feverDuration) * PHYSICS.feverMax, 0, PHYSICS.feverMax);
@@ -809,7 +834,6 @@ export class SquishyChefEngine {
       }
     }
 
-    // 7. 菜品组状态机（完成延迟收盘、章鱼喷墨、超时扣心）
     for (const [gid, g] of this.groups.entries()) {
       if (g.state === 'finishing') {
         g.finishDelay -= dt;
@@ -817,12 +841,10 @@ export class SquishyChefEngine {
           this.serveGroup(g, true);
         }
       } else if (g.state === 'active') {
-        // 经典模式耐心倒计时
         if (this.mode === 'classic') {
           const speedFactor = this.feverActive && !g.isBoss ? 0.5 : 1;
           g.patience -= dt * speedFactor;
 
-          // 章鱼拖太久会调皮喷出一小团可擦除黑墨！
           const recipe = FOOD_RECIPES[g.recipeId];
           if (recipe.isOctopus && g.cutsDone < g.requiredCuts) {
             g.inkTimer -= dt;
@@ -830,7 +852,6 @@ export class SquishyChefEngine {
               g.inkTimer = g.isBoss ? 6.5 : 8.5;
               const host = hostMap.get(gid);
               if (host) {
-                // 墨汁偏向章鱼四周喷出，不遮死萌眼，既有趣又保持画面清晰
                 const ang = randRange(0, Math.PI * 2);
                 const dist = randRange(66, 108);
                 this.effects.spawnInkBlot(host.x + Math.cos(ang) * dist, host.y + Math.sin(ang) * dist);
@@ -842,17 +863,14 @@ export class SquishyChefEngine {
 
           if (g.patience <= 0) {
             if (g.isHazard) {
-              // 成功放走河豚炸弹，无伤退场 + 小奖励！
               this.dismissGroup(g, '避开 +20', '#8ce99a');
               this.addScore(20);
             } else if (g.isBoss) {
-              // BOSS 超时撤退（不直接判死，只扣 1 颗心）
               this.dismissGroup(g, '章鱼王溜走了!', '#ff8787');
-              this.loseLife(215, 360);
+              this.loseLife();
             } else {
-              const host = hostMap.get(gid);
               this.dismissGroup(g, '超时漏单!', '#ff8787');
-              this.loseLife(host?.x ?? 215, host?.y ?? 390);
+              this.loseLife();
             }
           }
         }
@@ -864,7 +882,6 @@ export class SquishyChefEngine {
       }
     }
 
-    // 8. 持续递菜节奏调度
     this.stepSpawner(dt);
   }
 
@@ -878,7 +895,6 @@ export class SquishyChefEngine {
 
     if (hasBoss) return;
 
-    // 经典模式每 8 道菜登场 BOSS「巨无霸章鱼王」！
     if (
       this.mode === 'classic' &&
       this.dishes >= this.nextBossAt &&
@@ -892,7 +908,6 @@ export class SquishyChefEngine {
       return;
     }
 
-    // 随出餐数量平滑提升同屏食材上限（1 → 2 → 3），节奏越切越上头！
     const maxConcurrent =
       this.mode === 'zen'
         ? 2
@@ -907,7 +922,6 @@ export class SquishyChefEngine {
     if (activeNormal.length + pendingHands >= maxConcurrent) return;
 
     this.spawnTimer -= dt;
-    // 砧板完全空了时迅速递下一道，绝不让玩家干等！
     if (activeNormal.length === 0 && pendingHands === 0 && this.spawnTimer > 0.28) {
       this.spawnTimer = 0.28;
     }
@@ -918,7 +932,6 @@ export class SquishyChefEngine {
       this.nextFoodId = pickNextFood(this.dishes + 1, this.lastSpawnedFood);
       this.spawnDishWithHand(idToSpawn);
 
-      // 经典模式第 4 道菜后偶尔附赠一只「生气炸弹河豚」调剂节奏
       if (this.mode === 'classic' && this.dishes >= 4) {
         this.hazardCooldown--;
         const hasHazard = activeGroups.some((g) => g.isHazard);
@@ -930,9 +943,9 @@ export class SquishyChefEngine {
 
       const baseInterval =
         this.mode === 'zen'
-          ? 1.85
+          ? 1.9
           : this.feverActive
-            ? 0.95
+            ? 0.98
             : Math.max(1.25, 2.55 - this.dishes * 0.065);
       this.spawnTimer = baseInterval;
     }
@@ -949,7 +962,7 @@ export class SquishyChefEngine {
     for (let attempt = 0; attempt < 12; attempt++) {
       const cand = {
         x: randRange(WORLD.board.x + 92, WORLD.board.x + WORLD.board.w - 92),
-        y: randRange(WORLD.board.y + 102, WORLD.board.y + WORLD.board.h - 110),
+        y: randRange(WORLD.board.y + 102, WORLD.board.y + WORLD.board.h - 115),
       };
       let minD = 9999;
       for (const p of this.pieces) {
@@ -1011,7 +1024,8 @@ export class SquishyChefEngine {
     vz = 110
   ): void {
     const recipe = FOOD_RECIPES[recipeId];
-    const spot = x !== undefined && y !== undefined ? { x, y } : this.pickFreeBoardSpot(recipe.isBoss ?? false);
+    const spot =
+      x !== undefined && y !== undefined ? { x, y } : this.pickFreeBoardSpot(recipe.isBoss ?? false);
     const gid = this.nextGroupId++;
 
     const { piece, tentacles } = createFoodEntities(recipeId, gid, spot.x, spot.y, {
@@ -1019,15 +1033,14 @@ export class SquishyChefEngine {
       vy,
       z,
       vz,
-      angle: recipe.isBoss ? 0 : randRange(-0.22, 0.22),
+      angle: recipe.isBoss || recipe.id === 'shrimp' ? randRange(-0.12, 0.12) : randRange(-0.22, 0.22),
     });
 
-    // 落地前就带一点可爱的 Q 弹伸缩
-    applyRadialBounce(piece, 0.42);
+    // 只有高空抛落时才施加落地前初始形变；静止放置时保持圆润饱满
+    if (z > 20) applyRadialBounce(piece, 0.36);
     this.pieces.push(piece);
     this.tentacles.push(...tentacles);
 
-    // 经典模式随出餐数微微收紧耐心（温和曲线，保证上手极爽）
     const patienceScale = recipe.isBoss || recipe.isHazard ? 1 : Math.max(0.68, 1 - this.dishes * 0.015);
     const maxPatience = this.mode === 'zen' ? 9999 : recipe.patience * patienceScale;
 
@@ -1036,7 +1049,8 @@ export class SquishyChefEngine {
       recipeId,
       cutsDone: 0,
       requiredCuts: recipe.requiredCuts,
-      perfectCuts: 0,
+      craftBonusCount: 0,
+      cutAngles: [],
       patience: maxPatience,
       maxPatience,
       state: 'active',
@@ -1053,9 +1067,6 @@ export class SquishyChefEngine {
     this.hudDirty = true;
   }
 
-  /**
-   * 防止禅意狂切碎块过多影响低端手机帧率
-   */
   private enforcePieceCap(): void {
     if (this.pieces.length <= PHYSICS.maxActivePieces) return;
     let excess = this.pieces.length - PHYSICS.maxActivePieces;
@@ -1068,9 +1079,6 @@ export class SquishyChefEngine {
     }
   }
 
-  /**
-   * 处理一条滑动切割线段（CCD）：支持一刀多断、精准虚线判定、触手分段切断与河豚炸弹！
-   */
   private processSlashSegment(slash: QueuedSlash): void {
     const a: Vec2 = { x: slash.ax, y: slash.ay };
     const b: Vec2 = { x: slash.bx, y: slash.by };
@@ -1078,11 +1086,11 @@ export class SquishyChefEngine {
     const ptr = this.pointers.get(slash.pointerId);
 
     let hitsInThisSlash = 0;
-    let perfectInThisSlash = false;
+    let craftBonusInSlash = false;
     let lastHitPos: Vec2 = b;
     let demoHeadSliced = false;
 
-    // 1. 先检测章鱼触手精准分段切断！
+    // 1. 章鱼触手精准分段切断
     const newTentacles: Tentacle[] = [];
     for (let i = this.tentacles.length - 1; i >= 0; i--) {
       const t = this.tentacles[i];
@@ -1102,20 +1110,28 @@ export class SquishyChefEngine {
       if (host) {
         host.mood = 'ouch';
         host.moodTimer = 0.65;
-        applyJiggleImpulse(host, res.hitPoint, (host.x - res.hitPoint.x) * 2.2, (host.y - res.hitPoint.y) * 2.2, 66, 0.2);
+        applyJiggleImpulse(
+          host,
+          res.hitPoint,
+          (host.x - res.hitPoint.x) * 2.4,
+          (host.y - res.hitPoint.y) * 2.4,
+          68,
+          0.2
+        );
         if (host.isTitleDemo && group) {
           group.cutsDone++;
-          // 在标题页先切掉 4 次触手也会爽快自动开局；否则等同一刀/下一刀劈开章鱼头！
           if (group.cutsDone >= 4) demoHeadSliced = true;
         }
       }
 
       const cutAngle = Math.atan2(b.y - a.y, b.x - a.x);
+      this.activeBlade.stainColor = recipe.palette.juice;
+      this.activeBlade.stainAlpha = 0.72;
       this.effects.spawnSliceBurst(
         res.hitPoint.x,
         res.hitPoint.y,
         cutAngle,
-        36,
+        38,
         recipe.palette.juice,
         recipe.palette.juiceLight,
         { intensity: 0.72, sparkColor: skin.sparkColor }
@@ -1123,16 +1139,15 @@ export class SquishyChefEngine {
       this.effects.stampBoardCut(res.hitPoint.x, res.hitPoint.y, cutAngle, 34, recipe.palette.juice);
 
       if (this.phase === 'playing' && group) {
-        this.registerValidCut(group, recipe.slicePoints, false, res.hitPoint, recipe.sound, false);
+        this.registerValidCut(group, recipe.slicePoints, null, res.hitPoint, recipe.sound, false, cutAngle);
       } else {
         this.sound.playSlice('wet', 2, false);
       }
     }
     this.tentacles.push(...newTentacles);
 
-    // 标题页切开大章鱼的这一帧只弹“开切！”，后续微切不再叠加干扰“细切”
+    // 2. 软体多边形任意切割 + 6 类差异化切割效果！
     let titleTextSpawned = false;
-    // 2. 再检测所有软体多边形切块
     const addedPieces: SlicePiece[] = [];
     for (let i = this.pieces.length - 1; i >= 0; i--) {
       const piece = this.pieces[i];
@@ -1142,37 +1157,40 @@ export class SquishyChefEngine {
 
       if (ptr) ptr.slicedAnything = true;
 
-      // 误切炸弹河豚！
       if (recipe.isHazard && this.phase === 'playing') {
         this.handleBombHit(piece);
         this.pieces.splice(i, 1);
         continue;
       }
 
-      // 标题页大章鱼主头被一刀切开 → 无缝开局！
       if (piece.isTitleDemo) {
         demoHeadSliced = true;
       }
 
-      // 检测是否精准命中推荐虚线（PERFECT！）
-      const isPerfect = this.checkPerfectGuideHit(piece, a, b, res.cutAngle);
-      if (isPerfect) perfectInThisSlash = true;
+      const group = this.groups.get(piece.groupId);
+      const craftLabel =
+        this.phase === 'playing' && group
+          ? evaluateCraftBonus(
+              piece.recipeId,
+              group,
+              res.balanceRatio,
+              res.distToOrigCenter,
+              res.cutAngle,
+              piece.generation
+            )
+          : null;
+      if (craftLabel) craftBonusInSlash = true;
 
-      // 替换为切开后的两半 Q 弹多边形
       this.pieces.splice(i, 1);
       const [childA, childB] = res.pieces;
-      if (isPerfect) {
-        childA.guideHitFlags = [...piece.guideHitFlags];
-        childB.guideHitFlags = [...piece.guideHitFlags];
-      }
       addedPieces.push(childA, childB);
 
-      // 若是章鱼头被切开，把连在上面的剩余触手全部弹出成 Q 弹独立触手块！
       if (recipe.isOctopus && piece.isMainBody) {
         for (const t of this.tentacles) {
           if (t.groupId === piece.groupId && !t.detached) {
             t.detached = true;
             t.cutStart = true;
+            t.gripActive = false;
             t.vz = randRange(130, 210);
           }
         }
@@ -1181,6 +1199,14 @@ export class SquishyChefEngine {
       hitsInThisSlash++;
       lastHitPos = res.cutMidWorld;
 
+      // 菜刀沾染对应食材汁液（手粉/干年糕不沾湿色）
+      if (!recipe.cutEffects.powderPuff) {
+        this.activeBlade.stainColor = recipe.cutEffects.ooze?.color ?? recipe.palette.juice;
+        this.activeBlade.stainAlpha = recipe.cutEffects.ooze ? 0.95 : 0.78;
+      }
+
+      // 触发食材专属 6 类切割效果！
+      const profile = recipe.cutEffects;
       this.effects.spawnSliceBurst(
         res.cutMidWorld.x,
         res.cutMidWorld.y,
@@ -1189,31 +1215,53 @@ export class SquishyChefEngine {
         recipe.palette.juice,
         recipe.palette.juiceLight,
         {
-          perfect: isPerfect,
-          seeds: recipe.id === 'watermelon',
+          craftBonus: Boolean(craftLabel),
+          profile,
           intensity: recipe.isBoss ? 1.35 : 1.0,
           sparkColor: skin.sparkColor,
         }
       );
+
+      // 浓稠流心液洼（溏心蛋黄 / 抹茶焦糖 / 西瓜汁）
+      if (profile.ooze && piece.generation <= 1) {
+        const shouldOoze = recipe.id !== 'onsen_egg' || !piece.oozeTriggered;
+        if (shouldOoze) {
+          childA.oozeTriggered = true;
+          childB.oozeTriggered = true;
+          const scale = piece.generation === 0 ? 1.0 : 0.65;
+          this.effects.spawnOozePuddle(res.cutMidWorld.x, res.cutMidWorld.y + 8, profile.ooze, scale);
+        }
+      }
+
+      // 弹性芝士拉丝（芝士烤年糕专属！）
+      if (profile.cheeseStretch && res.strandAnchors.length > 0 && piece.generation <= 1) {
+        this.effects.spawnCheeseStrands(childA, childB, res.strandAnchors, profile.cheeseStretch);
+      }
+
       this.effects.stampBoardCut(
         res.cutMidWorld.x,
         res.cutMidWorld.y,
         res.cutAngle,
         res.cutLength,
         recipe.palette.juice,
-        recipe.isBoss
+        {
+          isHeavy: recipe.isBoss,
+          burst: profile.burstJuice,
+          powder: profile.powderPuff,
+          crumbColor: profile.crumbs?.kind === 'crumb' ? profile.crumbs.color : undefined,
+        }
       );
 
-      const group = this.groups.get(piece.groupId);
       if (this.phase === 'playing' && group) {
         const isFineCut = group.state === 'finishing';
         this.registerValidCut(
           group,
           isFineCut ? 12 : recipe.slicePoints,
-          isPerfect,
+          craftLabel,
           res.cutMidWorld,
           recipe.sound,
-          isFineCut
+          isFineCut,
+          res.cutAngle
         );
       } else if (demoHeadSliced && !titleTextSpawned) {
         titleTextSpawned = true;
@@ -1229,7 +1277,6 @@ export class SquishyChefEngine {
       this.enforcePieceCap();
     }
 
-    // 3. 打击感反馈包（按重要性分级！）
     if (hitsInThisSlash > 0) {
       this.activeBlade.chopDip = 1;
       if (hitsInThisSlash >= 3) {
@@ -1239,7 +1286,7 @@ export class SquishyChefEngine {
         this.addTrauma(0.52);
         this.triggerHitStop(0.044);
         this.sound.vibrate(22);
-      } else if (perfectInThisSlash) {
+      } else if (craftBonusInSlash) {
         this.addTrauma(0.36);
         this.triggerHitStop(0.036);
         this.sound.vibrate(15);
@@ -1256,19 +1303,15 @@ export class SquishyChefEngine {
       }
     }
 
-    // 4. 标题页切开大章鱼主头后无缝进入游玩！
     if (this.phase === 'title' && demoHeadSliced) {
       if (!titleTextSpawned) {
         this.effects.spawnText(lastHitPos.x, lastHitPos.y - 30, '开切！', '#ffe066', 32);
       }
-      for (const p of this.pieces) {
-        p.isTitleDemo = false;
-      }
+      for (const p of this.pieces) p.isTitleDemo = false;
       const demoGroup = Array.from(this.groups.values())[0];
       if (demoGroup) {
         demoGroup.state = 'finishing';
         demoGroup.finishDelay = 0.58;
-        // 仅对刚切出的残块设短暂保护，避免同一刀尾端连弹“细切”
         for (const p of this.pieces) p.cutCooldown = Math.max(p.cutCooldown, 0.22);
         for (const t of this.tentacles) t.cutCooldown = Math.max(t.cutCooldown, 0.22);
       }
@@ -1278,84 +1321,41 @@ export class SquishyChefEngine {
     }
   }
 
-  private checkPerfectGuideHit(
-    piece: SlicePiece,
-    worldA: Vec2,
-    worldB: Vec2,
-    worldCutAngle: number
-  ): boolean {
-    const recipe = FOOD_RECIPES[piece.recipeId];
-    if (!piece.isMainBody || piece.generation > 1 || recipe.guides.length === 0) return false;
-
-    const localCutAngle = worldCutAngle - piece.angle;
-    const midWorld = { x: (worldA.x + worldB.x) * 0.5, y: (worldA.y + worldB.y) * 0.5 };
-    const localMid = worldToPieceLocal(piece, midWorld.x, midWorld.y);
-
-    for (let i = 0; i < recipe.guides.length; i++) {
-      if (piece.guideHitFlags[i]) continue;
-      const g = recipe.guides[i];
-      const gx1 = piece.texOriginX + g.ax * recipe.rx;
-      const gy1 = piece.texOriginY + g.ay * recipe.ry;
-      const gx2 = piece.texOriginX + g.bx * recipe.rx;
-      const gy2 = piece.texOriginY + g.by * recipe.ry;
-      const gAngle = Math.atan2(gy2 - gy1, gx2 - gx1);
-
-      const angleDiff = undirectedAngleDiff(localCutAngle, gAngle);
-      if (angleDiff > 0.38) continue; // ~22° 宽容完美角，手感爽而不苛刻
-
-      const gMidX = (gx1 + gx2) * 0.5;
-      const gMidY = (gy1 + gy2) * 0.5;
-      const proj = pointToSegmentDist(
-        gMidX,
-        gMidY,
-        worldToPieceLocal(piece, worldA.x, worldA.y).x,
-        worldToPieceLocal(piece, worldA.x, worldA.y).y,
-        worldToPieceLocal(piece, worldB.x, worldB.y).x,
-        worldToPieceLocal(piece, worldB.x, worldB.y).y
-      );
-      const centerDist = Math.min(proj.dist, Math.hypot(localMid.x - gMidX, localMid.y - gMidY));
-      if (centerDist <= 18) {
-        piece.guideHitFlags[i] = true;
-        return true;
-      }
-    }
-    return false;
-  }
-
   private registerValidCut(
     group: DishGroup,
     basePoints: number,
-    isPerfect: boolean,
+    craftLabel: string | null,
     hitPos: Vec2,
-    soundMat: typeof FOOD_RECIPES[FoodId]['sound'],
-    isFineCut: boolean
+    soundMat: (typeof FOOD_RECIPES)[FoodId]['sound'],
+    isFineCut: boolean,
+    cutAngle: number
   ): void {
+    const isBonus = Boolean(craftLabel);
     this.slices++;
     this.save.totalSlices++;
     this.combo++;
     if (this.combo > this.maxCombo) this.maxCombo = this.combo;
     if (this.combo > this.save.bestCombo) this.save.bestCombo = this.combo;
-    this.comboTimer = this.feverActive ? 2.8 : 2.1;
+    this.comboTimer = this.feverActive ? 2.8 : 2.15;
 
     const comboMult = 1 + Math.min(12, Math.floor(this.combo / 3)) * 0.2;
     const feverMult = this.feverActive ? 3 : 1;
-    const perfectBonus = isPerfect ? 1.65 : 1;
-    const earned = Math.round(basePoints * comboMult * feverMult * perfectBonus);
+    const bonusMult = isBonus ? 1.6 : 1;
+    const earned = Math.round(basePoints * comboMult * feverMult * bonusMult);
     this.addScore(earned);
 
-    // 累积 FEVER 狂热能量
     if (!this.feverActive && this.mode === 'classic') {
-      this.fever = Math.min(PHYSICS.feverMax, this.fever + (isPerfect ? 13 : 6.5));
+      this.fever = Math.min(PHYSICS.feverMax, this.fever + (isBonus ? 13 : 6.8));
       if (this.fever >= PHYSICS.feverMax) {
         this.activateFever();
       }
     }
 
-    this.sound.playSlice(soundMat, this.combo, isPerfect);
+    this.sound.playSlice(soundMat, this.combo, isBonus);
 
-    if (isPerfect) {
+    if (craftLabel) {
       this.perfectCount++;
-      this.effects.spawnText(hitPos.x, hitPos.y - 18, '完美刀工!', '#ffe066', 23, `+${earned}`);
+      this.effects.spawnText(hitPos.x, hitPos.y - 20, craftLabel, '#ffe066', 23, `+${earned}`);
     } else if (isFineCut) {
       this.effects.spawnText(hitPos.x, hitPos.y - 12, `细切 +${earned}`, '#fff3d6', 14);
     } else {
@@ -1363,13 +1363,17 @@ export class SquishyChefEngine {
     }
 
     group.cutsDone++;
-    if (isPerfect) group.perfectCuts++;
+    group.cutAngles.push(cutAngle);
+    if (isBonus) group.craftBonusCount++;
     group.pieceCount++;
 
-    // 达到推荐切数后，留出短暂“再补几刀狂切碎块”的爽感窗口再优雅扫入出餐盘！
     if (group.state === 'active' && group.cutsDone >= group.requiredCuts) {
       group.state = 'finishing';
-      group.finishDelay = group.isBoss ? 0.85 : this.mode === 'zen' ? 1.15 : 0.62;
+      // 溏心蛋和芝士年糕多留一点欣赏流心/拉丝的解压时间！
+      const extraEnjoy =
+        group.recipeId === 'onsen_egg' || group.recipeId === 'cheese_mochi' ? 0.45 : 0;
+      group.finishDelay =
+        (group.isBoss ? 0.88 : this.mode === 'zen' ? 1.35 : 0.72) + extraEnjoy;
     }
 
     this.hudDirty = true;
@@ -1393,7 +1397,6 @@ export class SquishyChefEngine {
     if (group) group.state = 'disarmed';
 
     if (this.feverActive) {
-      // FEVER 状态下切爆河豚是大奖彩蛋！
       const bonus = 180;
       this.addScore(bonus);
       this.effects.spawnBombBurst(piece.x, piece.y, true);
@@ -1411,10 +1414,10 @@ export class SquishyChefEngine {
     this.sound.playBomb();
     this.sound.vibrate([32, 36, 55]);
     this.combo = 0;
-    this.loseLife(piece.x, piece.y);
+    this.loseLife();
   }
 
-  private loseLife(_x: number, _y: number): void {
+  private loseLife(): void {
     if (this.mode !== 'classic' || this.phase !== 'playing') return;
     this.lives = Math.max(0, this.lives - 1);
     this.damageFlash = 1;
@@ -1436,9 +1439,6 @@ export class SquishyChefEngine {
     this.emitHud(true);
   }
 
-  /**
-   * 切好出餐：所有碎块与断触手“咻”地弧线飞入右上角白瓷出餐盘！
-   */
   private serveGroup(group: DishGroup, awardPoints: boolean): void {
     if (group.state === 'served') return;
     group.state = 'served';
@@ -1473,7 +1473,7 @@ export class SquishyChefEngine {
       this.dishesSinceWipe++;
       this.servePlatePop = 1;
       const feverMult = this.feverActive ? 2 : 1;
-      const bonus = (recipe.serveBonus + group.perfectCuts * 25) * feverMult;
+      const bonus = (recipe.serveBonus + group.craftBonusCount * 25) * feverMult;
       this.addScore(bonus);
       this.sound.playServeBell(group.isBoss);
 
@@ -1483,9 +1483,9 @@ export class SquishyChefEngine {
       if (group.isBoss) {
         if (this.lives < PHYSICS.maxLives) {
           this.lives++;
-          this.effects.spawnText(tx, ty - 26, `👑 章鱼王出餐!`, '#ffe066', 28, `+${bonus} · 回复 ❤️`);
+          this.effects.spawnText(tx, ty - 26, '👑 章鱼王出餐!', '#ffe066', 28, `+${bonus} · 回复 ❤️`);
         } else {
-          this.effects.spawnText(tx, ty - 26, `👑 章鱼王出餐!`, '#ffe066', 28, `+${bonus}`);
+          this.effects.spawnText(tx, ty - 26, '👑 章鱼王出餐!', '#ffe066', 28, `+${bonus}`);
         }
         this.effects.spawnConfetti(tx, ty, 38);
       } else {
@@ -1498,7 +1498,6 @@ export class SquishyChefEngine {
         );
       }
 
-      // 每完成 6 道菜，格子抹布自动横扫擦净砧板，极度解压！
       if (this.dishesSinceWipe >= PHYSICS.wipeEveryDishes) {
         this.dishesSinceWipe = 0;
         this.effects.triggerClothWipe();
@@ -1539,7 +1538,7 @@ export class SquishyChefEngine {
       y: randRange(-10, 10),
       r: randRange(6.5, 10.5),
       color: recipe.palette.outer,
-      accent: recipe.palette.inner,
+      accent: recipe.palette.innerAccent || recipe.palette.inner,
       angle: randRange(0, Math.PI),
       scale: randRange(0.85, 1.15),
     });

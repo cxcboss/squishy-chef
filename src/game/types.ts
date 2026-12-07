@@ -1,5 +1,5 @@
 /**
- * 游戏核心类型定义与全局常量
+ * 游戏核心类型定义与全局常量（次世代 2.5D 穹顶软体版）
  */
 
 export type GameMode = 'classic' | 'zen';
@@ -8,7 +8,10 @@ export type GamePhase = 'title' | 'playing' | 'paused' | 'gameover';
 
 export type FoodId =
   | 'octopus'
+  | 'onsen_egg'
   | 'strawberry_jelly'
+  | 'cheese_mochi'
+  | 'sakura_raindrop'
   | 'salmon'
   | 'tofu'
   | 'daifuku'
@@ -21,7 +24,50 @@ export type FoodId =
 
 export type KnifeId = 'hinoki' | 'sakura' | 'jade' | 'gold';
 
-export type SoundMaterial = 'squish' | 'jelly' | 'firm' | 'crisp' | 'wet' | 'bomb';
+export type SoundMaterial = 'squish' | 'jelly' | 'firm' | 'crisp' | 'wet' | 'ooze' | 'bomb';
+
+/** 食材表面材质渲染类型（打破统一塑料高光，形成强烈食欲反差） */
+export type SurfaceFinish = 'glossy' | 'matte_powder' | 'translucent' | 'crystal' | 'jade' | 'toasted';
+
+/** 食材自由切工目标类型（无虚线束缚，达成特色刀工触发惊喜暴击！） */
+export type CutGoalKind = 'even_split' | 'slices' | 'dice' | 'tentacles' | 'ooze' | 'stretch' | 'burst' | 'avoid';
+
+/** 差异化切割物理反馈配置 */
+export interface CutEffectProfile {
+  /** 高压喷射爆汁（西瓜/果冻） */
+  burstJuice?: boolean;
+  /** 切开后在砧板上缓慢流淌蔓延的浓稠液洼（溏心蛋黄/抹茶焦糖/西瓜汁） */
+  ooze?: {
+    color: string;
+    highlight: string;
+    edgeColor: string;
+    maxRadius: number;
+    viscosity: number; // 越小流得越快
+  };
+  /** 切开两半之间拉出并绷断的弹性拉丝（芝士烤年糕） */
+  cheeseStretch?: {
+    color: string;
+    strandCount: number;
+    maxLen: number;
+  };
+  /** 飞散碎屑（玉子蛋屑 / 烤年糕焦皮屑 / 虎虾脆壳点 / 豆腐葱花） */
+  crumbs?: {
+    color: string;
+    altColor?: string;
+    count: number;
+    sizeMin: number;
+    sizeMax: number;
+    kind: 'crumb' | 'flake' | 'crystal';
+  };
+  /** 细腻手粉烟雾（草莓雪媚娘糯米粉） */
+  powderPuff?: string;
+  /** 飞散黑籽（西瓜） */
+  seeds?: boolean;
+  /** 飘落花瓣（樱花水信玄饼） */
+  petals?: string;
+  /** 切后侧翻展露大剖面的幅度（0..1，1 表示翻开最大横截面） */
+  tipRevealAmount: number;
+}
 
 export interface Vec2 {
   x: number;
@@ -42,10 +88,6 @@ export const WORLD = {
     radius: 34,
     thickness: 18,
   },
-  traySpawn: {
-    x: -36,
-    y: 268,
-  },
   previewTray: {
     x: 78,
     y: 141,
@@ -63,11 +105,11 @@ export const PHYSICS = {
   fixedDt: 1 / 60,
   maxFrameDt: 0.05,
   gravityZ: 1580,
-  boardDrag: 4.8,
-  angDrag: 5.4,
-  minSliceArea: 260,
+  boardDrag: 4.9,
+  angDrag: 5.5,
+  minSliceArea: 250,
   pieceSliceCooldown: 0.095,
-  maxActivePieces: 46,
+  maxActivePieces: 48,
   feverMax: 100,
   feverDuration: 8.5,
   wipeEveryDishes: 6,
@@ -75,27 +117,20 @@ export const PHYSICS = {
   maxLives: 3,
 } as const;
 
-/**
- * 食材推荐切线（相对原始食材局部坐标，归一化到半径/宽高比例）
- */
-export interface GuideLineDef {
-  ax: number;
-  ay: number;
-  bx: number;
-  by: number;
-}
-
 export interface FoodPalette {
   outer: string;
   outerDark: string;
   outerLight: string;
   side: string;
+  sideLight?: string;
   inner: string;
   innerEdge: string;
   innerAccent: string;
   juice: string;
   juiceLight: string;
   specular: string;
+  /** 底部木板暖光反射（Bounce Light），让球面穹顶无比立体 */
+  bounceLight?: string;
   translucent?: number;
 }
 
@@ -103,9 +138,17 @@ export interface FoodRecipe {
   id: FoodId;
   name: string;
   tag: string;
+  /** 砧板下方极简刀工目标文字（如 "对半流心" / "厚切 3 刀" / "断腿 4 刀"） */
+  goalLabel: string;
+  goalKind: CutGoalKind;
   description: string;
   sound: SoundMaterial;
-  shape: 'circle' | 'roundedRect' | 'capsule' | 'oval' | 'dome';
+  finish: SurfaceFinish;
+  shape: 'circle' | 'roundedRect' | 'wedge' | 'fluted' | 'oval' | 'pillow' | 'shrimp_arc';
+  /** 顶面相对底面的收窄比例（<1 形成真实圆台/穹顶，告别硬边圆柱！） */
+  topTaper: number;
+  /** 是否以饱满球面穹顶方式过渡侧壁与顶面 */
+  isDomeCap?: boolean;
   rx: number;
   ry: number;
   cornerRadius?: number;
@@ -114,6 +157,8 @@ export interface FoodRecipe {
   stiffness: number;
   /** 阻尼（越小晃越久越 Q 弹） */
   damping: number;
+  /** 「底稳顶晃」顶面相对底面的果冻摇摆倍率 */
+  wobbleGain: number;
   /** 完成出餐所需最少有效切数 */
   requiredCuts: number;
   /** 经典模式耐心倒计时（秒） */
@@ -133,7 +178,7 @@ export interface FoodRecipe {
   isBoss?: boolean;
   isHazard?: boolean;
   palette: FoodPalette;
-  guides: GuideLineDef[];
+  cutEffects: CutEffectProfile;
 }
 
 export interface KnifeSkin {
@@ -146,6 +191,7 @@ export interface KnifeSkin {
   trailCore: string;
   sparkColor: string;
   bladeMetal: string;
+  bladeMetalDark: string;
   bladeEdge: string;
   handleColor: string;
   handleAccent: string;
@@ -183,27 +229,26 @@ export interface Tentacle {
   phase: number;
   /** 是否已被切离母体 */
   detached: boolean;
-  /** 节点列表（世界坐标，方便丝滑 Verlet/Spring 波动） */
+  /** 吸盘抓板锚点（活物爬行感！） */
+  gripX: number;
+  gripY: number;
+  gripActive: boolean;
+  gripTimer: number;
+  /** 节点列表（世界坐标） */
   nodes: TentacleNode[];
-  /** 切离后的冷却，允许继续把断腿再切段！ */
   cutCooldown: number;
-  /** 垂直高度弹跳 */
   z: number;
   vz: number;
-  /** 颜色覆盖 */
   color: string;
+  colorLight: string;
   colorDark: string;
   innerColor: string;
-  /** 是否正在飞向出餐盘 */
   serving: boolean;
   serveT: number;
   serveStartX: number;
   serveStartY: number;
-  /** 所属菜品组 ID */
   groupId: number;
-  /** 离体后逐渐退场计时 */
   alpha: number;
-  /** 是否属于被切出的残段（末端显示雪白圆切面） */
   cutStart: boolean;
   cutEnd: boolean;
 }
@@ -219,6 +264,14 @@ export interface SlicePiece {
   y: number;
   vx: number;
   vy: number;
+  /** 上一帧速度（用于自动驱动「底稳顶晃」惯性偏移！） */
+  prevVx: number;
+  prevVy: number;
+  /** 「底稳顶晃」顶面相对贴板底面的 2D 剪切弹簧（世界方向） */
+  topLagX: number;
+  topLagY: number;
+  topLagVx: number;
+  topLagVy: number;
   /** 垂直高度（模拟落地弹跳与切飞立体感） */
   z: number;
   vz: number;
@@ -228,36 +281,36 @@ export interface SlicePiece {
   vertices: PolyVertex[];
   area: number;
   origArea: number;
-  /** 近似外接半径 */
   boundRadius: number;
-  /** 原始完整食材中心在当前切块局部坐标系中的位置（保证纹理切开后无缝衔接！） */
+  /** 原始完整食材中心在当前切块局部坐标系中的位置（保证纹理切开后无缝衔接） */
   texOriginX: number;
   texOriginY: number;
   /** 正交挤压拉伸弹簧（体积守恒） */
   squash: number;
   squashVel: number;
   squashAngle: number;
+  /** 切后微侧翻展露大剖面进度 0..1（如雪媚娘翻出超大草莓心！） */
+  tipReveal: number;
+  tipRevealTarget: number;
   /** 弹性参数 */
   stiffness: number;
   damping: number;
-  /** 2.5D 厚度 */
+  /** 2.5D 基础厚度 */
   thickness: number;
   /** 切割闪白强度 0..1 */
   flash: number;
-  /** 距离上次被切的冷却时间（防单次滑动连续误切同一块） */
+  /** 距离上次被切的冷却时间 */
   cutCooldown: number;
   /** 被切割的代数（0 为完整原食材） */
   generation: number;
-  /** 是否为主体（承载表情眼睛与推荐切线） */
+  /** 是否为主体 */
   isMainBody: boolean;
-  /** 是否已被切过（决定是否显示完整章鱼触手/完整外环） */
+  /** 是否已被切过 */
   hasBeenCut: boolean;
   /** 表情状态 */
   mood: FaceMood;
   moodTimer: number;
   blinkTimer: number;
-  /** 推荐切线是否已被完美命中 */
-  guideHitFlags: boolean[];
   /** 是否正在飞入出餐盘 */
   serving: boolean;
   serveT: number;
@@ -266,13 +319,12 @@ export interface SlicePiece {
   serveStartScale: number;
   serveTargetX: number;
   serveTargetY: number;
-  /** 退场/淡出 */
   removing: boolean;
   alpha: number;
-  /** 标题页展示用的章鱼标记 */
   isTitleDemo?: boolean;
-  /** 呼吸动画相位 */
   breathPhase: number;
+  /** 切开溏心蛋后是否已放出蛋黄流心 */
+  oozeTriggered?: boolean;
 }
 
 export interface DishGroup {
@@ -280,17 +332,17 @@ export interface DishGroup {
   recipeId: FoodId;
   cutsDone: number;
   requiredCuts: number;
-  perfectCuts: number;
+  /** 特色刀工暴击次数（完美均分 / 豆腐花刀 / 流心 / 拉丝 / 刺身均切） */
+  craftBonusCount: number;
+  /** 记录已切角度，用于判定豆腐/果冻的“十字花刀” */
+  cutAngles: number[];
   patience: number;
   maxPatience: number;
   state: 'entering' | 'active' | 'finishing' | 'served' | 'expired' | 'disarmed';
-  /** 切达标后留出一点额外“再狂切几刀”的爽感窗口 */
   finishDelay: number;
   isBoss: boolean;
   isHazard: boolean;
-  /** 喷墨冷却（仅章鱼） */
   inkTimer: number;
-  /** 已被切出的总碎块数 */
   pieceCount: number;
 }
 
@@ -306,7 +358,7 @@ export interface DeliveryHand {
   recipeId: FoodId;
 }
 
-/** 留在屏幕/砧板上的可擦除章鱼墨汁 */
+/** 留在砧板上的可擦除章鱼墨汁 */
 export interface InkBlot {
   id: number;
   x: number;
@@ -317,6 +369,47 @@ export interface InkBlot {
   life: number;
   seed: number;
   blobs: Array<{ dx: number; dy: number; r: number }>;
+}
+
+/** 在砧板上缓慢流淌扩散的浓稠液洼（溏心蛋黄、琥珀焦糖、西瓜汁） */
+export interface OozePuddle {
+  id: number;
+  x: number;
+  y: number;
+  radius: number;
+  targetRadius: number;
+  viscosity: number;
+  color: string;
+  highlight: string;
+  edgeColor: string;
+  alpha: number;
+  life: number;
+  maxLife: number;
+  lobes: Array<{ angle: number; reach: number; spread: number }>;
+  /** 被刀划过时的涟漪抖动 */
+  ripple: number;
+}
+
+/** 切开芝士烤年糕后在两半切口间实时拉伸并绷断的弹性芝士丝！ */
+export interface CheeseStrand {
+  id: number;
+  pieceAId: number;
+  pieceBId: number;
+  localAx: number;
+  localAy: number;
+  localBx: number;
+  localBy: number;
+  color: string;
+  baseWidth: number;
+  maxLen: number;
+  sag: number;
+  snapped: boolean;
+  /** 绷断后两头迅速弹回的进度 0..1 */
+  snapT: number;
+  lastAx: number;
+  lastAy: number;
+  lastBx: number;
+  lastBy: number;
 }
 
 /** 已经摆在右上角陶瓷盘里的迷你战利品 */

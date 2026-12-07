@@ -5,6 +5,9 @@ export interface ProceduralTextures {
   walnutPattern: CanvasPattern | null;
   walnutCanvas: HTMLCanvasElement;
   boardCanvas: HTMLCanvasElement;
+  /** 细腻哑光手粉/沙瓤/蛋糕微颗粒平铺纹理（打破塑料纯色感！） */
+  grainLightPattern: CanvasPattern | null;
+  grainWarmPattern: CanvasPattern | null;
 }
 
 function drawRoundedRectPath(
@@ -268,8 +271,32 @@ export function buildProceduralTextures(): ProceduralTextures {
   bctx.lineWidth = 1.2;
   bctx.stroke();
 
+  // 3. 细腻程序化微颗粒纹理（用于雪媚娘哑光手粉、西瓜沙瓤、玉子烧海绵气孔）
+  const makeGrain = (seed: number, r: number, g: number, b: number, maxA: number) => {
+    const c = document.createElement('canvas');
+    c.width = 96;
+    c.height = 96;
+    const gctx = c.getContext('2d')!;
+    const rng = seededRandom(seed);
+    for (let i = 0; i < 320; i++) {
+      const gx = rng() * 96;
+      const gy = rng() * 96;
+      const rad = 0.6 + rng() * 1.4;
+      gctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${(rng() * maxA).toFixed(3)})`;
+      gctx.beginPath();
+      gctx.arc(gx, gy, rad, 0, Math.PI * 2);
+      gctx.fill();
+    }
+    return c;
+  };
+
+  const grainLightCanvas = makeGrain(44109, 255, 255, 255, 0.34);
+  const grainWarmCanvas = makeGrain(99371, 140, 68, 28, 0.16);
+
   const tempCtx = document.createElement('canvas').getContext('2d');
   const walnutPattern = tempCtx ? tempCtx.createPattern(walnutCanvas, 'repeat') : null;
+  const grainLightPattern = tempCtx ? tempCtx.createPattern(grainLightCanvas, 'repeat') : null;
+  const grainWarmPattern = tempCtx ? tempCtx.createPattern(grainWarmCanvas, 'repeat') : null;
 
-  return { walnutPattern, walnutCanvas, boardCanvas };
+  return { walnutPattern, walnutCanvas, boardCanvas, grainLightPattern, grainWarmPattern };
 }

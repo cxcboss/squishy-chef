@@ -81,13 +81,39 @@ function buildFoodSvgIcon(id: FoodId): string {
       <ellipse cx="24" cy="21" rx="4" ry="2" fill="#ffe2ba" opacity="0.45" transform="rotate(-25 24 21)"/>
     </svg>`;
   }
+  if (id === 'onsen_egg') {
+    return `<svg viewBox="0 0 56 56" width="44" height="44">
+      <ellipse cx="28" cy="31" rx="18" ry="14" fill="#d8cbb5"/>
+      <ellipse cx="28" cy="27" rx="18" ry="14" fill="#fffdf8"/>
+      <circle cx="28" cy="27" r="9.5" fill="#ffb838" opacity="0.55"/>
+      <circle cx="28" cy="27" r="6" fill="#ff9e1b"/>
+      <ellipse cx="22" cy="20" rx="5" ry="2.4" fill="#fff" opacity="0.7" transform="rotate(-22 22 20)"/>
+    </svg>`;
+  }
+  if (id === 'cheese_mochi') {
+    return `<svg viewBox="0 0 56 56" width="44" height="44">
+      <rect x="9" y="18" width="38" height="24" rx="11" fill="#c49860"/>
+      <rect x="9" y="14" width="38" height="23" rx="11" fill="#fff3dd"/>
+      <ellipse cx="27" cy="25" rx="12" ry="7" fill="#c77526" opacity="0.62"/>
+      <path d="M19 26q8-4 16 0" fill="none" stroke="#fff9d6" stroke-width="2" stroke-linecap="round"/>
+    </svg>`;
+  }
+  if (id === 'sakura_raindrop') {
+    return `<svg viewBox="0 0 56 56" width="44" height="44">
+      <circle cx="28" cy="28" r="18" fill="#d8f2ff" opacity="0.72" stroke="#ffffff" stroke-width="2"/>
+      <g fill="#ff96b8" transform="translate(28 28)">
+        <circle cx="0" cy="-6" r="4"/><circle cx="5.7" cy="-1.8" r="4"/>
+        <circle cx="3.5" cy="4.8" r="4"/><circle cx="-3.5" cy="4.8" r="4"/><circle cx="-5.7" cy="-1.8" r="4"/>
+      </g>
+      <circle cx="28" cy="28" r="2.4" fill="#e84a76"/>
+      <ellipse cx="21" cy="19" rx="5.5" ry="2.4" fill="#fff" opacity="0.9" transform="rotate(-28 21 19)"/>
+    </svg>`;
+  }
   if (id === 'shrimp') {
     return `<svg viewBox="0 0 56 56" width="44" height="44">
-      <path d="M40 28l10-9c2 4 2 14 0 18z" fill="#e84a27"/>
-      <rect x="8" y="18" width="36" height="20" rx="10" fill="${p.outer}"/>
-      <ellipse cx="18" cy="28" rx="3.4" ry="9.5" fill="#fff4ea"/>
-      <ellipse cx="28" cy="28" rx="3.4" ry="9.5" fill="#fff4ea"/>
-      <ellipse cx="37" cy="28" rx="3" ry="9" fill="#fff4ea"/>
+      <path d="M41 33l9 4c-1 5-6 8-10 6z" fill="#e03a18"/>
+      <path d="M13 33c-3-14 10-22 23-16 7 3 10 10 6 16-3 3-8 1-9-4-2-6-11-6-12 3-1 5-6 5-8 1z" fill="${p.outer}"/>
+      <path d="M18 22l4 8M27 16l0 9M35 19l-3 8" stroke="#fff4ea" stroke-width="3.2" stroke-linecap="round"/>
     </svg>`;
   }
   if (id === 'puffer_bomb') {
@@ -395,7 +421,7 @@ export class UIController {
               <span class="book-name">${r.name}</span>
               ${seen ? '<span class="seen-badge">已切过</span>' : ''}
             </div>
-            <div class="book-tag">${r.tag}</div>
+            <div class="book-tag">${r.tag} · ${r.goalLabel}</div>
             <p class="book-desc">${r.description}</p>
           </div>
         </div>

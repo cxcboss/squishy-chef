@@ -78,10 +78,67 @@ export function createDomePolygon(rx: number, ry: number, segments = 24): PolyVe
 }
 
 /**
- * 生成胶囊形凸多边形（用于鲜甜虎虾、厚切鱼柳）
+ * 生成胶囊形凸多边形
  */
 export function createCapsulePolygon(rx: number, ry: number): PolyVertex[] {
   return createRoundedRectPolygon(rx, ry, Math.min(rx, ry) * 0.95, 7);
+}
+
+/**
+ * 生成真实三文鱼楔形鱼柳凸多边形（左端宽厚、右端优雅收窄）
+ */
+export function createWedgePolygon(rx: number, ry: number, segments = 26): PolyVertex[] {
+  const pts: PolyVertex[] = [];
+  for (let i = 0; i < segments; i++) {
+    const a = (i / segments) * TAU;
+    const ca = Math.cos(a);
+    const sa = Math.sin(a);
+    // 超椭圆圆角矩形基底 + 柔和楔形收窄（严格保持凸性）
+    const sx = Math.sign(ca) * Math.pow(Math.abs(ca), 0.62);
+    const sy = Math.sign(sa) * Math.pow(Math.abs(sa), 0.68);
+    const taper = 1 - sx * 0.16;
+    pts.push(makeVertex(sx * rx, sy * ry * taper, false));
+  }
+  return pts;
+}
+
+/**
+ * 生成微鼓枕头形烤年糕凸多边形（四季圆润鼓胀）
+ */
+export function createPillowPolygon(rx: number, ry: number, segments = 26): PolyVertex[] {
+  const pts: PolyVertex[] = [];
+  for (let i = 0; i < segments; i++) {
+    const a = (i / segments) * TAU;
+    const ca = Math.cos(a);
+    const sa = Math.sin(a);
+    const sx = Math.sign(ca) * Math.pow(Math.abs(ca), 0.72);
+    const sy = Math.sign(sa) * Math.pow(Math.abs(sa), 0.72);
+    pts.push(makeVertex(sx * rx, sy * ry, false));
+  }
+  return pts;
+}
+
+/**
+ * 生成波浪布丁/果冻基底凸多边形（物理碰撞保持严格凸性，视觉绘制时叠加优雅 8 瓣波浪裙边）
+ */
+export function createFlutedBasePolygon(rx: number, ry: number, segments = 28): PolyVertex[] {
+  return createOvalPolygon(rx, ry, segments);
+}
+
+/**
+ * 生成饱满弧形大虎虾的严格凸包多边形（内部 C 字弯弧由高清裁剪渲染，确保任意切割 100% 稳定）
+ */
+export function createShrimpArcPolygon(rx: number, ry: number, segments = 28): PolyVertex[] {
+  const pts: PolyVertex[] = [];
+  for (let i = 0; i < segments; i++) {
+    const a = (i / segments) * TAU;
+    const ca = Math.cos(a);
+    const sa = Math.sin(a);
+    // 上拱圆背、下微平（严格凸）
+    const yScale = sa < 0 ? ry * 0.96 : ry * 0.68;
+    pts.push(makeVertex(ca * rx, sa * yScale, false));
+  }
+  return pts;
 }
 
 /**
