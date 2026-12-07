@@ -1,0 +1,506 @@
+import type { FoodId, HudSnapshot, KnifeId } from './types';
+import { ALL_BOOK_FOOD_IDS, FOOD_RECIPES, KNIFE_ORDER, KNIFE_SKINS } from './recipes';
+import { getChefRank, type SquishyChefEngine } from './engine';
+
+const ICON_SOUND_ON = `<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a9.5 9.5 0 0 1 0 14"/></svg>`;
+const ICON_SOUND_OFF = `<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg>`;
+const ICON_PAUSE = `<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><rect x="6" y="5" width="4.2" height="14" rx="1.8"/><rect x="13.8" y="5" width="4.2" height="14" rx="1.8"/></svg>`;
+const ICON_HEART_FULL = `<svg viewBox="0 0 24 24" width="20" height="20" fill="#ff5a5f" stroke="#fff6eb" stroke-width="1.6"><path d="M12 20.4s-7.4-4.7-9.3-8.8C1.2 8.2 3.2 4.6 6.8 4.6c2.1 0 3.7 1.1 5.2 2.9 1.5-1.8 3.1-2.9 5.2-2.9 3.6 0 5.6 3.6 4.1 7-1.9 4.1-9.3 8.8-9.3 8.8z"/></svg>`;
+const ICON_HEART_EMPTY = `<svg viewBox="0 0 24 24" width="20" height="20" fill="rgba(50,28,16,0.35)" stroke="rgba(255,240,220,0.4)" stroke-width="1.5"><path d="M12 20.4s-7.4-4.7-9.3-8.8C1.2 8.2 3.2 4.6 6.8 4.6c2.1 0 3.7 1.1 5.2 2.9 1.5-1.8 3.1-2.9 5.2-2.9 3.6 0 5.6 3.6 4.1 7-1.9 4.1-9.3 8.8-9.3 8.8z"/></svg>`;
+
+/**
+ * 为图鉴卡片生成精致矢量迷你食材图标（零外部资源）
+ */
+function buildFoodSvgIcon(id: FoodId): string {
+  const r = FOOD_RECIPES[id];
+  const p = r.palette;
+  if (id === 'octopus' || id === 'boss_octopus') {
+    const crown =
+      id === 'boss_octopus'
+        ? `<polygon points="18,12 21,5 24,10 28,4 32,10 35,5 38,12" fill="#ffd147" stroke="#8f5505" stroke-width="1.2"/>`
+        : '';
+    return `<svg viewBox="0 0 56 56" width="44" height="44">
+      <path d="M12 36c1 9 5 11 7 4 2 9 6 10 9 3 3 7 7 6 9-3 2 7 6 5 7-4" fill="none" stroke="${p.outerDark}" stroke-width="6.5" stroke-linecap="round"/>
+      <path d="M12 34c1 9 5 11 7 4 2 9 6 10 9 3 3 7 7 6 9-3 2 7 6 5 7-4" fill="none" stroke="${p.outer}" stroke-width="5.5" stroke-linecap="round"/>
+      <ellipse cx="28" cy="26" rx="16" ry="14" fill="${p.outer}" stroke="${p.outerDark}" stroke-width="1.4"/>
+      <ellipse cx="22" cy="19" rx="5.5" ry="2.8" fill="#fff" opacity="0.52" transform="rotate(-24 22 19)"/>
+      <circle cx="22.5" cy="27" r="3" fill="#261410"/><circle cx="33.5" cy="27" r="3" fill="#261410"/>
+      <circle cx="21.7" cy="26" r="1.1" fill="#fff"/><circle cx="32.7" cy="26" r="1.1" fill="#fff"/>
+      ${crown}
+    </svg>`;
+  }
+  if (id === 'salmon') {
+    return `<svg viewBox="0 0 56 56" width="44" height="44">
+      <rect x="6" y="17" width="44" height="23" rx="9" fill="${p.side}"/>
+      <rect x="6" y="14" width="44" height="22" rx="9" fill="${p.outer}"/>
+      <path d="M16 15l5 20M26 15l5 20M36 15l5 20" stroke="#fff2e8" stroke-width="3.2" stroke-linecap="round" opacity="0.85"/>
+    </svg>`;
+  }
+  if (id === 'tofu') {
+    return `<svg viewBox="0 0 56 56" width="44" height="44">
+      <rect x="11" y="14" width="34" height="30" rx="7" fill="${p.side}"/>
+      <rect x="11" y="10" width="34" height="29" rx="7" fill="${p.outer}" stroke="#dfd1b8" stroke-width="1.2"/>
+      <circle cx="24" cy="22" r="3.4" fill="none" stroke="#5ca84f" stroke-width="2.2"/>
+      <circle cx="31" cy="26" r="3.1" fill="none" stroke="#5ca84f" stroke-width="2.2"/>
+      <circle cx="27" cy="19" r="2.4" fill="none" stroke="#75c268" stroke-width="2"/>
+    </svg>`;
+  }
+  if (id === 'daifuku') {
+    return `<svg viewBox="0 0 56 56" width="44" height="44">
+      <ellipse cx="28" cy="31" rx="18" ry="15" fill="${p.side}"/>
+      <ellipse cx="28" cy="27" rx="18" ry="15" fill="${p.outer}" stroke="#e3cbc6" stroke-width="1.2"/>
+      <circle cx="28" cy="27" r="8" fill="#ffb8c6" opacity="0.45"/>
+      <circle cx="28" cy="26" r="4.5" fill="#ff4763"/>
+      <ellipse cx="31" cy="22" rx="3.2" ry="1.6" fill="#4ea854" transform="rotate(-28 31 22)"/>
+    </svg>`;
+  }
+  if (id === 'tamago') {
+    return `<svg viewBox="0 0 56 56" width="44" height="44">
+      <rect x="8" y="18" width="40" height="22" rx="7" fill="${p.side}"/>
+      <rect x="8" y="14" width="40" height="22" rx="7" fill="${p.outer}"/>
+      <rect x="16" y="16" width="6" height="18" rx="3" fill="#c97a16" opacity="0.28"/>
+      <rect x="28" y="16" width="6" height="18" rx="3" fill="#c97a16" opacity="0.28"/>
+      <rect x="39" y="16" width="5" height="18" rx="2.5" fill="#c97a16" opacity="0.28"/>
+    </svg>`;
+  }
+  if (id === 'watermelon') {
+    return `<svg viewBox="0 0 56 56" width="44" height="44">
+      <circle cx="28" cy="28" r="19" fill="#2f7d3a"/>
+      <circle cx="28" cy="28" r="15.5" fill="#eaf5cc"/>
+      <circle cx="28" cy="28" r="13.5" fill="#ff4f5e"/>
+      <circle cx="23" cy="24" r="1.6" fill="#2c1915"/><circle cx="33" cy="24" r="1.6" fill="#2c1915"/>
+      <circle cx="28" cy="33" r="1.6" fill="#2c1915"/><circle cx="22" cy="31" r="1.4" fill="#2c1915"/>
+      <circle cx="34" cy="31" r="1.4" fill="#2c1915"/>
+    </svg>`;
+  }
+  if (id === 'matcha_pudding') {
+    return `<svg viewBox="0 0 56 56" width="44" height="44">
+      <ellipse cx="28" cy="31" rx="18" ry="15" fill="${p.side}"/>
+      <ellipse cx="28" cy="27" rx="18" ry="15" fill="${p.outer}"/>
+      <circle cx="28" cy="25" r="10.5" fill="#5e3015"/>
+      <ellipse cx="24" cy="21" rx="4" ry="2" fill="#ffe2ba" opacity="0.45" transform="rotate(-25 24 21)"/>
+    </svg>`;
+  }
+  if (id === 'shrimp') {
+    return `<svg viewBox="0 0 56 56" width="44" height="44">
+      <path d="M40 28l10-9c2 4 2 14 0 18z" fill="#e84a27"/>
+      <rect x="8" y="18" width="36" height="20" rx="10" fill="${p.outer}"/>
+      <ellipse cx="18" cy="28" rx="3.4" ry="9.5" fill="#fff4ea"/>
+      <ellipse cx="28" cy="28" rx="3.4" ry="9.5" fill="#fff4ea"/>
+      <ellipse cx="37" cy="28" rx="3" ry="9" fill="#fff4ea"/>
+    </svg>`;
+  }
+  if (id === 'puffer_bomb') {
+    return `<svg viewBox="0 0 56 56" width="44" height="44">
+      <circle cx="28" cy="28" r="21" fill="none" stroke="#e53935" stroke-width="2" stroke-dasharray="4 3"/>
+      <circle cx="28" cy="28" r="15" fill="${p.outer}" stroke="${p.outerDark}" stroke-width="1.6"/>
+      <path d="M19 23l6 2M37 23l-6 2" stroke="#4a1d0c" stroke-width="2.2" stroke-linecap="round"/>
+      <circle cx="23" cy="28" r="2.2" fill="#261410"/><circle cx="33" cy="28" r="2.2" fill="#261410"/>
+    </svg>`;
+  }
+  // strawberry_jelly
+  return `<svg viewBox="0 0 56 56" width="44" height="44">
+    <ellipse cx="28" cy="31" rx="18" ry="15" fill="${p.side}"/>
+    <ellipse cx="28" cy="27" rx="18" ry="15" fill="${p.outer}"/>
+    <circle cx="28" cy="26" r="8.5" fill="#ffb8c9" opacity="0.65"/>
+    <circle cx="28" cy="26" r="4.5" fill="#e62e53"/>
+    <ellipse cx="22" cy="19" rx="5" ry="2.4" fill="#fff" opacity="0.62" transform="rotate(-24 22 19)"/>
+  </svg>`;
+}
+
+/**
+ * 事件驱动 UI 控制器（管理 HUD、标题层、刀具库、食材图鉴、暂停与结算弹窗）
+ */
+export class UIController {
+  private engine: SquishyChefEngine;
+  private lastLives = -1;
+  private lastCombo = -1;
+  private lastScore = -1;
+  private lastPhase = '';
+
+  private els: {
+    hud: HTMLElement;
+    hudScore: HTMLElement;
+    hudComboWrap: HTMLElement;
+    hudCombo: HTMLElement;
+    hudDishCount: HTMLElement;
+    hudLives: HTMLElement;
+    btnSound: HTMLButtonElement;
+    btnPause: HTMLButtonElement;
+    feverTrack: HTMLElement;
+    feverFill: HTMLElement;
+    feverLabel: HTMLElement;
+    bossBanner: HTMLElement;
+    bossName: HTMLElement;
+    bossTimer: HTMLElement;
+    bossHpFill: HTMLElement;
+    titleOverlay: HTMLElement;
+    titleBtnKnife: HTMLButtonElement;
+    titleBtnBook: HTMLButtonElement;
+    titleBtnSound: HTMLButtonElement;
+    modeClassic: HTMLButtonElement;
+    modeZen: HTMLButtonElement;
+    btnStart: HTMLButtonElement;
+    bestScoreChip: HTMLElement;
+    pauseOverlay: HTMLElement;
+    optSfx: HTMLInputElement;
+    optBgm: HTMLInputElement;
+    optVibe: HTMLInputElement;
+    optBlade: HTMLInputElement;
+    optReducedShake: HTMLInputElement;
+    btnResume: HTMLButtonElement;
+    btnPauseKnife: HTMLButtonElement;
+    btnRestartFromPause: HTMLButtonElement;
+    btnHomeFromPause: HTMLButtonElement;
+    knifeOverlay: HTMLElement;
+    knifeGrid: HTMLElement;
+    btnCloseKnife: HTMLButtonElement;
+    bookOverlay: HTMLElement;
+    bookGrid: HTMLElement;
+    btnCloseBook: HTMLButtonElement;
+    gameoverOverlay: HTMLElement;
+    resultBadge: HTMLElement;
+    resultRank: HTMLElement;
+    resultScore: HTMLElement;
+    resultNewBest: HTMLElement;
+    statDishes: HTMLElement;
+    statSlices: HTMLElement;
+    statMaxCombo: HTMLElement;
+    statPerfect: HTMLElement;
+    btnRetry: HTMLButtonElement;
+    btnResultHome: HTMLButtonElement;
+    zenBar: HTMLElement;
+    btnZenWipe: HTMLButtonElement;
+    btnZenOctopus: HTMLButtonElement;
+  };
+
+  constructor(engine: SquishyChefEngine) {
+    this.engine = engine;
+    const byId = <T extends HTMLElement>(id: string) => {
+      const el = document.getElementById(id);
+      if (!el) throw new Error(`缺少 DOM 元素 #${id}`);
+      return el as T;
+    };
+
+    this.els = {
+      hud: byId('hud'),
+      hudScore: byId('hud-score'),
+      hudComboWrap: byId('hud-combo-wrap'),
+      hudCombo: byId('hud-combo'),
+      hudDishCount: byId('hud-dish-count'),
+      hudLives: byId('hud-lives'),
+      btnSound: byId('btn-sound'),
+      btnPause: byId('btn-pause'),
+      feverTrack: byId('fever-track'),
+      feverFill: byId('fever-fill'),
+      feverLabel: byId('fever-label'),
+      bossBanner: byId('boss-banner'),
+      bossName: byId('boss-name'),
+      bossTimer: byId('boss-timer'),
+      bossHpFill: byId('boss-hp-fill'),
+      titleOverlay: byId('title-overlay'),
+      titleBtnKnife: byId('title-btn-knife'),
+      titleBtnBook: byId('title-btn-book'),
+      titleBtnSound: byId('title-btn-sound'),
+      modeClassic: byId('mode-classic'),
+      modeZen: byId('mode-zen'),
+      btnStart: byId('btn-start'),
+      bestScoreChip: byId('best-score-chip'),
+      pauseOverlay: byId('pause-overlay'),
+      optSfx: byId('opt-sfx'),
+      optBgm: byId('opt-bgm'),
+      optVibe: byId('opt-vibe'),
+      optBlade: byId('opt-blade'),
+      optReducedShake: byId('opt-reduced-shake'),
+      btnResume: byId('btn-resume'),
+      btnPauseKnife: byId('btn-pause-knife'),
+      btnRestartFromPause: byId('btn-restart-from-pause'),
+      btnHomeFromPause: byId('btn-home-from-pause'),
+      knifeOverlay: byId('knife-overlay'),
+      knifeGrid: byId('knife-grid'),
+      btnCloseKnife: byId('btn-close-knife'),
+      bookOverlay: byId('book-overlay'),
+      bookGrid: byId('book-grid'),
+      btnCloseBook: byId('btn-close-book'),
+      gameoverOverlay: byId('gameover-overlay'),
+      resultBadge: byId('result-badge'),
+      resultRank: byId('result-rank'),
+      resultScore: byId('result-score'),
+      resultNewBest: byId('result-new-best'),
+      statDishes: byId('stat-dishes'),
+      statSlices: byId('stat-slices'),
+      statMaxCombo: byId('stat-max-combo'),
+      statPerfect: byId('stat-perfect'),
+      btnRetry: byId('btn-retry'),
+      btnResultHome: byId('btn-result-home'),
+      zenBar: byId('zen-bar'),
+      btnZenWipe: byId('btn-zen-wipe'),
+      btnZenOctopus: byId('btn-zen-octopus'),
+    };
+
+    this.els.btnPause.innerHTML = ICON_PAUSE;
+    this.syncSoundIcons();
+    this.syncSettingsControls();
+    this.bindActions();
+  }
+
+  private bindActions(): void {
+    const toggleSound = () => {
+      this.engine.sound.unlock();
+      const anyOn = this.engine.save.settings.sfx || this.engine.save.settings.bgm;
+      this.engine.updateSettings({ sfx: !anyOn, bgm: !anyOn });
+      this.syncSoundIcons();
+      this.syncSettingsControls();
+      if (!anyOn) this.engine.sound.playClick();
+    };
+
+    this.els.btnSound.addEventListener('click', toggleSound);
+    this.els.titleBtnSound.addEventListener('click', toggleSound);
+    this.els.btnPause.addEventListener('click', () => this.engine.pauseGame());
+
+    this.els.modeClassic.addEventListener('click', () => this.engine.setMode('classic'));
+    this.els.modeZen.addEventListener('click', () => this.engine.setMode('zen'));
+    this.els.btnStart.addEventListener('click', () => this.engine.startNewGame(this.engine.getMode(), false));
+
+    this.els.btnResume.addEventListener('click', () => this.engine.resumeGame());
+    this.els.btnRestartFromPause.addEventListener('click', () =>
+      this.engine.startNewGame(this.engine.getMode(), false)
+    );
+    this.els.btnHomeFromPause.addEventListener('click', () => this.engine.setupTitleScene());
+
+    this.els.btnRetry.addEventListener('click', () =>
+      this.engine.startNewGame(this.engine.getMode(), false)
+    );
+    this.els.btnResultHome.addEventListener('click', () => this.engine.setupTitleScene());
+
+    // 刀具库
+    const openKnife = () => {
+      this.engine.sound.unlock();
+      this.engine.sound.playClick();
+      this.renderKnifeGrid();
+      this.els.knifeOverlay.classList.remove('hidden');
+    };
+    this.els.titleBtnKnife.addEventListener('click', openKnife);
+    this.els.btnPauseKnife.addEventListener('click', openKnife);
+    this.els.btnCloseKnife.addEventListener('click', () => {
+      this.engine.sound.playClick();
+      this.els.knifeOverlay.classList.add('hidden');
+    });
+    this.els.knifeOverlay.addEventListener('click', (e) => {
+      if (e.target === this.els.knifeOverlay) this.els.knifeOverlay.classList.add('hidden');
+    });
+
+    // 食材图鉴
+    this.els.titleBtnBook.addEventListener('click', () => {
+      this.engine.sound.unlock();
+      this.engine.sound.playClick();
+      this.renderBookGrid();
+      this.els.bookOverlay.classList.remove('hidden');
+    });
+    this.els.btnCloseBook.addEventListener('click', () => {
+      this.engine.sound.playClick();
+      this.els.bookOverlay.classList.add('hidden');
+    });
+    this.els.bookOverlay.addEventListener('click', (e) => {
+      if (e.target === this.els.bookOverlay) this.els.bookOverlay.classList.add('hidden');
+    });
+
+    // 暂停页设置开关
+    this.els.optSfx.addEventListener('change', () => {
+      this.engine.updateSettings({ sfx: this.els.optSfx.checked });
+      this.syncSoundIcons();
+    });
+    this.els.optBgm.addEventListener('change', () => {
+      this.engine.updateSettings({ bgm: this.els.optBgm.checked });
+      this.syncSoundIcons();
+    });
+    this.els.optVibe.addEventListener('change', () => {
+      this.engine.updateSettings({ vibe: this.els.optVibe.checked });
+    });
+    this.els.optBlade.addEventListener('change', () => {
+      this.engine.updateSettings({ showBlade: this.els.optBlade.checked });
+    });
+    this.els.optReducedShake.addEventListener('change', () => {
+      this.engine.updateSettings({ reducedShake: this.els.optReducedShake.checked });
+    });
+
+    // 禅意模式快捷操作
+    this.els.btnZenWipe.addEventListener('click', () => this.engine.triggerManualWipe());
+    this.els.btnZenOctopus.addEventListener('click', () => this.engine.spawnExtraOctopus());
+  }
+
+  private syncSoundIcons(): void {
+    const anyOn = this.engine.save.settings.sfx || this.engine.save.settings.bgm;
+    const svg = anyOn ? ICON_SOUND_ON : ICON_SOUND_OFF;
+    this.els.btnSound.innerHTML = svg;
+    this.els.titleBtnSound.innerHTML = svg;
+    this.els.btnSound.classList.toggle('muted', !anyOn);
+    this.els.titleBtnSound.classList.toggle('muted', !anyOn);
+  }
+
+  private syncSettingsControls(): void {
+    const s = this.engine.save.settings;
+    this.els.optSfx.checked = s.sfx;
+    this.els.optBgm.checked = s.bgm;
+    this.els.optVibe.checked = s.vibe;
+    this.els.optBlade.checked = s.showBlade;
+    this.els.optReducedShake.checked = s.reducedShake;
+    const skin = KNIFE_SKINS[s.knifeId];
+    const dot = this.els.titleBtnKnife.querySelector('.btn-dot') as HTMLElement | null;
+    if (dot) dot.style.background = skin.sparkColor;
+  }
+
+  private renderKnifeGrid(): void {
+    const cur = this.engine.save.settings.knifeId;
+    this.els.knifeGrid.innerHTML = KNIFE_ORDER.map((id: KnifeId) => {
+      const k = KNIFE_SKINS[id];
+      const active = id === cur;
+      return `
+        <button class="knife-card ${active ? 'selected' : ''}" data-knife="${id}" type="button">
+          <div class="knife-preview" style="background: linear-gradient(135deg, ${k.trailOuter}, ${k.trailMid});">
+            <svg viewBox="0 0 110 34" width="96" height="30">
+              <path d="M98 16 Q72 7 38 9 L40 25 Q72 27 98 16Z" fill="${k.bladeMetal}" stroke="#5b6670" stroke-width="1.4"/>
+              <path d="M41 23.5 Q72 25 96 16" fill="none" stroke="${k.bladeEdge}" stroke-width="2.2"/>
+              <rect x="31" y="10" width="8" height="11" fill="${k.handleAccent}"/>
+              <rect x="6" y="9" width="26" height="13" rx="5" fill="${k.handleColor}"/>
+            </svg>
+          </div>
+          <div class="knife-name">${k.name}</div>
+          <div class="knife-sub">${k.subtitle}</div>
+          <span class="knife-tag">${active ? '已装备' : '选用'}</span>
+        </button>
+      `;
+    }).join('');
+
+    this.els.knifeGrid.querySelectorAll<HTMLButtonElement>('[data-knife]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.knife as KnifeId;
+        this.engine.setKnife(id);
+        this.syncSettingsControls();
+        this.renderKnifeGrid();
+      });
+    });
+  }
+
+  private renderBookGrid(): void {
+    const discovered = new Set(this.engine.save.discoveredFoods);
+    this.els.bookGrid.innerHTML = ALL_BOOK_FOOD_IDS.map((id) => {
+      const r = FOOD_RECIPES[id];
+      const seen = discovered.has(id);
+      return `
+        <div class="book-card ${seen ? 'seen' : ''}">
+          <div class="book-icon">${buildFoodSvgIcon(id)}</div>
+          <div class="book-info">
+            <div class="book-title-row">
+              <span class="book-name">${r.name}</span>
+              ${seen ? '<span class="seen-badge">已切过</span>' : ''}
+            </div>
+            <div class="book-tag">${r.tag}</div>
+            <p class="book-desc">${r.description}</p>
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  public applySnapshot(snap: HudSnapshot): void {
+    // 切换主要屏幕显隐
+    if (snap.phase !== this.lastPhase) {
+      this.lastPhase = snap.phase;
+      this.els.titleOverlay.classList.toggle('hidden', snap.phase !== 'title');
+      this.els.hud.classList.toggle('hidden', snap.phase === 'title');
+      this.els.pauseOverlay.classList.toggle('hidden', snap.phase !== 'paused');
+      this.els.gameoverOverlay.classList.toggle('hidden', snap.phase !== 'gameover');
+
+      if (snap.phase === 'playing') {
+        this.els.knifeOverlay.classList.add('hidden');
+        this.els.bookOverlay.classList.add('hidden');
+      }
+
+      if (snap.phase === 'gameover') {
+        const { rank, badge } = getChefRank(snap.score, snap.dishes);
+        this.els.resultBadge.textContent = badge;
+        this.els.resultRank.textContent = rank;
+        this.els.resultScore.textContent = snap.score.toLocaleString('zh-CN');
+        this.els.resultNewBest.classList.toggle('hidden', !snap.isNewBest);
+        this.els.statDishes.textContent = String(snap.dishes);
+        this.els.statSlices.textContent = String(snap.slices);
+        this.els.statMaxCombo.textContent = `x${snap.maxCombo}`;
+        this.els.statPerfect.textContent = String(snap.perfectCount);
+      }
+    }
+
+    // 标题页模式高亮与最高分
+    this.els.modeClassic.classList.toggle('active', snap.mode === 'classic');
+    this.els.modeClassic.setAttribute('aria-selected', String(snap.mode === 'classic'));
+    this.els.modeZen.classList.toggle('active', snap.mode === 'zen');
+    this.els.modeZen.setAttribute('aria-selected', String(snap.mode === 'zen'));
+    this.els.bestScoreChip.textContent = `最高 ${snap.bestScore.toLocaleString('zh-CN')}`;
+
+    // 禅意模式快捷栏
+    this.els.zenBar.classList.toggle('hidden', !(snap.phase === 'playing' && snap.mode === 'zen'));
+
+    // 得分跳动动画
+    if (snap.score !== this.lastScore) {
+      this.lastScore = snap.score;
+      this.els.hudScore.textContent = snap.score.toLocaleString('zh-CN');
+      this.els.hudScore.classList.remove('pop');
+      void this.els.hudScore.offsetWidth;
+      this.els.hudScore.classList.add('pop');
+    }
+
+    // 出餐数
+    this.els.hudDishCount.textContent = String(snap.dishes);
+
+    // 连击胶囊
+    if (snap.combo !== this.lastCombo) {
+      this.lastCombo = snap.combo;
+      if (snap.combo >= 2) {
+        this.els.hudComboWrap.classList.remove('hidden');
+        this.els.hudCombo.textContent = `x${snap.combo}`;
+        this.els.hudComboWrap.classList.remove('pop');
+        void this.els.hudComboWrap.offsetWidth;
+        this.els.hudComboWrap.classList.add('pop');
+      } else {
+        this.els.hudComboWrap.classList.add('hidden');
+      }
+    }
+
+    // 生命爱心（禅意模式显示柔和 ∞ 徽章）
+    const livesKey = snap.mode === 'zen' ? 99 : snap.lives;
+    if (livesKey !== this.lastLives) {
+      this.lastLives = livesKey;
+      if (snap.mode === 'zen') {
+        this.els.hudLives.innerHTML = `<span class="zen-badge">禅意 ∞</span>`;
+      } else {
+        let html = '';
+        for (let i = 0; i < snap.maxLives; i++) {
+          html += `<span class="heart-icon ${i < snap.lives ? 'full' : 'empty'}">${
+            i < snap.lives ? ICON_HEART_FULL : ICON_HEART_EMPTY
+          }</span>`;
+        }
+        this.els.hudLives.innerHTML = html;
+      }
+    }
+
+    // FEVER 狂热能量条
+    const feverWrap = this.els.feverTrack.parentElement;
+    if (feverWrap) {
+      feverWrap.classList.toggle('hidden', snap.mode === 'zen');
+    }
+    this.els.feverFill.style.width = `${Math.round(snap.fever)}%`;
+    this.els.feverTrack.classList.toggle('active', snap.feverActive);
+    this.els.feverLabel.textContent = snap.feverActive ? '🔥 ×3 狂热!' : 'FEVER';
+    this.els.feverLabel.classList.toggle('active', snap.feverActive);
+
+    // BOSS 章鱼王横幅
+    if (snap.boss) {
+      this.els.bossBanner.classList.remove('hidden');
+      this.els.bossName.textContent = snap.boss.name;
+      this.els.bossTimer.textContent = `${snap.boss.timeLeft.toFixed(1)}s`;
+      this.els.bossHpFill.style.width = `${Math.round(snap.boss.ratio * 100)}%`;
+    } else {
+      this.els.bossBanner.classList.add('hidden');
+    }
+  }
+}

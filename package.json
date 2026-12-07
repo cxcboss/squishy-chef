@@ -1,0 +1,20 @@
+{
+  "name": "squishy-chef",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "弹弹主厨 - 俯视视角 Q 弹食材切割手机小游戏",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.2",
+    "vite": "^6.2.2",
+    "vite-plugin-singlefile": "^2.2.0",
+    "vitest": "^3.0.9"
+  }
+}

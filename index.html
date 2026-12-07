@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#4a3122" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="弹弹主厨" />
+    <meta
+      name="description"
+      content="俯视视角 Q 弹食材切割解压小游戏：切开活跳小章鱼、晶莹果冻、三文鱼与草莓大福！"
+    />
+    <title>弹弹主厨 · Squishy Chef</title>
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23efd8b3'/%3E%3Cellipse cx='32' cy='28' rx='18' ry='15' fill='%23ff6b6b'/%3E%3Cellipse cx='25' cy='21' rx='6' ry='3.5' fill='%23ffffff' opacity='0.55' transform='rotate(-22 25 21)'/%3E%3Ccircle cx='25' cy='29' r='3.5' fill='%232c1914'/%3E%3Ccircle cx='39' cy='29' r='3.5' fill='%232c1914'/%3E%3Ccircle cx='24' cy='27.8' r='1.3' fill='%23fff'/%3E%3Ccircle cx='38' cy='27.8' r='1.3' fill='%23fff'/%3E%3Cpath d='M16 40c2 8 6 10 8 4 2 8 6 9 8 2 2 7 6 6 8-2 2 6 6 4 8-4' fill='none' stroke='%23ff6b6b' stroke-width='6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"
+    />
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game-canvas" aria-label="弹弹主厨料理台画布"></canvas>
+
+      <!-- 游戏内 HUD（低干扰暖调胶囊） -->
+      <header id="hud" class="hud hidden" aria-live="polite">
+        <div class="hud-left">
+          <div class="pill score-pill">
+            <span class="pill-label">得分</span>
+            <span id="hud-score" class="score-value">0</span>
+          </div>
+          <div id="hud-combo-wrap" class="combo-badge hidden">
+            <span id="hud-combo" class="combo-num">x2</span>
+            <span class="combo-text">连切</span>
+          </div>
+        </div>
+
+        <div class="hud-center">
+          <div id="hud-dishes" class="pill dishes-pill">
+            <svg class="dish-svg" viewBox="0 0 20 20" width="14" height="14" aria-hidden="true">
+              <ellipse cx="10" cy="11" rx="8" ry="5" fill="#fff7ea" stroke="#a6c2b5" stroke-width="1.5"/>
+              <ellipse cx="10" cy="10.8" rx="4.8" ry="2.6" fill="#d9e6df"/>
+            </svg>
+            <span id="hud-dish-count">0</span>
+          </div>
+          <div id="hud-lives" class="lives-row" aria-label="剩余生命"></div>
+        </div>
+
+        <div class="hud-right">
+          <button
+            id="btn-sound"
+            class="icon-btn"
+            type="button"
+            title="开关声音"
+            aria-label="开关声音"
+          ></button>
+          <button
+            id="btn-pause"
+            class="icon-btn"
+            type="button"
+            title="暂停"
+            aria-label="暂停"
+          ></button>
+        </div>
+
+        <!-- FEVER 狂热进度条 -->
+        <div class="fever-bar-wrap">
+          <div id="fever-track" class="fever-track">
+            <div id="fever-fill" class="fever-fill"></div>
+          </div>
+          <span id="fever-label" class="fever-label">FEVER</span>
+        </div>
+
+        <!-- BOSS 横幅（仅 BOSS 出现时显示） -->
+        <div id="boss-banner" class="boss-banner hidden">
+          <div class="boss-title-row">
+            <span class="boss-crown">👑</span>
+            <span id="boss-name">巨无霸章鱼王</span>
+            <span id="boss-timer" class="boss-timer">14.0s</span>
+          </div>
+          <div class="boss-hp-track">
+            <div id="boss-hp-fill" class="boss-hp-fill"></div>
+          </div>
+        </div>
+      </header>
+
+      <!-- 标题覆盖层（中间完全镂空，露出实时可滑切的 Q 弹大章鱼！） -->
+      <section id="title-overlay" class="overlay title-overlay">
+        <div class="title-top">
+          <div class="title-actions">
+            <button
+              id="title-btn-knife"
+              class="pill-btn"
+              type="button"
+              aria-label="更换菜刀"
+            >
+              <span class="btn-dot"></span>刀具
+            </button>
+            <button
+              id="title-btn-book"
+              class="pill-btn"
+              type="button"
+              aria-label="食材图鉴"
+            >
+              图鉴
+            </button>
+            <button
+              id="title-btn-sound"
+              class="icon-btn"
+              type="button"
+              aria-label="开关声音"
+            ></button>
+          </div>
+
+          <div class="brand-card">
+            <div class="brand-kicker">SQUISHY CHEF · 俯视料理台</div>
+            <h1 class="brand-title">弹弹主厨</h1>
+            <p class="brand-sub">滑过下方小章鱼，一刀开切！</p>
+          </div>
+        </div>
+
+        <div class="title-bottom">
+          <div class="mode-switch" role="tablist" aria-label="游戏模式">
+            <button
+              id="mode-classic"
+              class="mode-btn active"
+              type="button"
+              role="tab"
+              aria-selected="true"
+            >
+              <span class="mode-name">疯狂出餐</span>
+              <span class="mode-desc">连击狂热 · 章鱼王</span>
+            </button>
+            <button
+              id="mode-zen"
+              class="mode-btn"
+              type="button"
+              role="tab"
+              aria-selected="false"
+            >
+              <span class="mode-name">禅意解压</span>
+              <span class="mode-desc">无限时间 · 纯粹乱切</span>
+            </button>
+          </div>
+
+          <div class="title-footer-row">
+            <button id="btn-start" class="primary-btn" type="button">直接开切</button>
+            <div id="best-score-chip" class="best-chip">最高 0</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 暂停弹层 -->
+      <section id="pause-overlay" class="overlay modal-overlay hidden" role="dialog" aria-modal="true">
+        <div class="modal-card">
+          <h2 class="modal-title">稍歇一下</h2>
+          <p class="modal-sub">菜刀还热着呢，随时回来继续切</p>
+
+          <div class="toggle-list">
+            <label class="toggle-row">
+              <span>音效（ASMR）</span>
+              <input id="opt-sfx" type="checkbox" checked />
+            </label>
+            <label class="toggle-row">
+              <span>轻快背景音乐</span>
+              <input id="opt-bgm" type="checkbox" checked />
+            </label>
+            <label class="toggle-row">
+              <span>手机触觉震动</span>
+              <input id="opt-vibe" type="checkbox" checked />
+            </label>
+            <label class="toggle-row">
+              <span>跟手菜刀显示</span>
+              <input id="opt-blade" type="checkbox" checked />
+            </label>
+            <label class="toggle-row">
+              <span>柔和震屏（护眼）</span>
+              <input id="opt-reduced-shake" type="checkbox" />
+            </label>
+          </div>
+
+          <div class="modal-actions">
+            <button id="btn-resume" class="primary-btn" type="button">继续切菜</button>
+            <button id="btn-pause-knife" class="secondary-btn" type="button">切换刀具</button>
+            <button id="btn-restart-from-pause" class="secondary-btn" type="button">重新开始</button>
+            <button id="btn-home-from-pause" class="ghost-btn" type="button">返回标题</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 刀具选择抽屉 -->
+      <section id="knife-overlay" class="overlay modal-overlay hidden" role="dialog" aria-modal="true">
+        <div class="modal-card wide-card">
+          <div class="modal-head">
+            <h2 class="modal-title">主厨刀具库</h2>
+            <button id="btn-close-knife" class="close-x" type="button" aria-label="关闭">✕</button>
+          </div>
+          <p class="modal-sub">试玩版已开放精选刀光特效，挑一把顺手的</p>
+          <div id="knife-grid" class="knife-grid"></div>
+        </div>
+      </section>
+
+      <!-- 食材图鉴抽屉 -->
+      <section id="book-overlay" class="overlay modal-overlay hidden" role="dialog" aria-modal="true">
+        <div class="modal-card wide-card">
+          <div class="modal-head">
+            <h2 class="modal-title">Q 弹食材图鉴</h2>
+            <button id="btn-close-book" class="close-x" type="button" aria-label="关闭">✕</button>
+          </div>
+          <p class="modal-sub">每种食材都有专属剖面纹理与弹性手感</p>
+          <div id="book-grid" class="book-grid"></div>
+        </div>
+      </section>
+
+      <!-- 结算弹层 -->
+      <section id="gameover-overlay" class="overlay modal-overlay hidden" role="dialog" aria-modal="true">
+        <div class="modal-card result-card">
+          <div id="result-badge" class="result-badge">今日打烊</div>
+          <h2 id="result-rank" class="result-rank">三星主厨</h2>
+          <div class="result-score-box">
+            <div class="result-score-label">本局得分</div>
+            <div id="result-score" class="result-score">0</div>
+            <div id="result-new-best" class="new-best hidden">✨ 新纪录！</div>
+          </div>
+
+          <div class="stats-grid">
+            <div class="stat-item">
+              <span class="stat-val" id="stat-dishes">0</span>
+              <span class="stat-key">出餐盘数</span>
+            </div>
+            <div class="stat-item">
+              <span class="stat-val" id="stat-slices">0</span>
+              <span class="stat-key">挥刀切块</span>
+            </div>
+            <div class="stat-item">
+              <span class="stat-val" id="stat-max-combo">0</span>
+              <span class="stat-key">最高连切</span>
+            </div>
+            <div class="stat-item">
+              <span class="stat-val" id="stat-perfect">0</span>
+              <span class="stat-key">完美刀工</span>
+            </div>
+          </div>
+
+          <div class="modal-actions">
+            <button id="btn-retry" class="primary-btn" type="button">再来一局</button>
+            <button id="btn-result-home" class="secondary-btn" type="button">返回砧板</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 禅意模式左下角快捷按钮（切完随时手动擦板/返回） -->
+      <div id="zen-bar" class="zen-bar hidden">
+        <button id="btn-zen-wipe" class="pill-btn" type="button">
+          <svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true">
+            <rect x="2.5" y="4.5" width="15" height="11" rx="3.5" fill="#fcf8ef" stroke="#7eaec2" stroke-width="1.6"/>
+            <path d="M7.5 4.5v11M12.5 4.5v11M2.5 10h15" stroke="#7eaec2" stroke-width="1.2" opacity="0.7"/>
+          </svg>
+          擦砧板
+        </button>
+        <button id="btn-zen-octopus" class="pill-btn" type="button">
+          <svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true">
+            <circle cx="10" cy="8.5" r="5.5" fill="#ff6f6a"/>
+            <path d="M5 12.5c.8 3 2.2 3.2 2.8 1 .8 2.8 2.2 3 2.8.8.8 2.2 2.2 2 2.8-.8.6 2.2 2 2 2.6-1" fill="none" stroke="#ff6f6a" stroke-width="2" stroke-linecap="round"/>
+            <circle cx="8.2" cy="8.5" r="1" fill="#2b1612"/><circle cx="11.8" cy="8.5" r="1" fill="#2b1612"/>
+          </svg>
+          再来只章鱼
+        </button>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
