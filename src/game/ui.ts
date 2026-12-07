@@ -116,6 +116,36 @@ function buildFoodSvgIcon(id: FoodId): string {
       <path d="M18 22l4 8M27 16l0 9M35 19l-3 8" stroke="#fff4ea" stroke-width="3.2" stroke-linecap="round"/>
     </svg>`;
   }
+  if (id === 'udon_dough') {
+    return `<svg viewBox="0 0 56 56" width="44" height="44">
+      <rect x="7" y="19" width="42" height="22" rx="9" fill="#d8c5a6"/>
+      <rect x="7" y="15" width="42" height="22" rx="9" fill="#fffaf0" stroke="#dfd0b4" stroke-width="1.2"/>
+      <path d="M16 17v18M23 17v18M30 17v18" stroke="#e2d1b2" stroke-width="2" stroke-linecap="round"/>
+      <circle cx="39" cy="24" r="1.5" fill="#fff"/><circle cx="42" cy="29" r="1.2" fill="#fff"/>
+    </svg>`;
+  }
+  if (id === 'sushi_roll') {
+    return `<svg viewBox="0 0 56 56" width="44" height="44">
+      <rect x="8" y="18" width="40" height="22" rx="9" fill="#132219"/>
+      <rect x="8" y="15" width="40" height="21" rx="9" fill="#233a2c"/>
+      <ellipse cx="17" cy="25.5" rx="7.5" ry="9" fill="#fffdf7"/>
+      <circle cx="15" cy="23.5" r="2.6" fill="#ff6e42"/>
+      <rect x="17.5" y="21" width="3.8" height="3.8" rx="1" fill="#ffd048"/>
+      <circle cx="15.5" cy="28" r="2.2" fill="#52b84f"/>
+      <circle cx="19.5" cy="27.8" r="2" fill="#ff7da0"/>
+      <circle cx="34" cy="22" r="1.1" fill="#fff3d4"/><circle cx="40" cy="28" r="1.1" fill="#fff3d4"/>
+    </svg>`;
+  }
+  if (id === 'cucumber') {
+    return `<svg viewBox="0 0 56 56" width="44" height="44">
+      <rect x="7" y="21" width="39" height="16" rx="8" fill="#1e5e24"/>
+      <rect x="7" y="18" width="39" height="16" rx="8" fill="#48a84a"/>
+      <ellipse cx="15" cy="26" rx="5.5" ry="6.8" fill="#e2f7d2" stroke="#2c8232" stroke-width="1.5"/>
+      <circle cx="15" cy="26" r="2.4" fill="#a8e094"/>
+      <circle cx="46.5" cy="26" r="3" fill="#ffe052"/>
+      <path d="M25 22h14" stroke="#fff" stroke-width="2" stroke-linecap="round" opacity="0.45"/>
+    </svg>`;
+  }
   if (id === 'puffer_bomb') {
     return `<svg viewBox="0 0 56 56" width="44" height="44">
       <circle cx="28" cy="28" r="21" fill="none" stroke="#e53935" stroke-width="2" stroke-dasharray="4 3"/>
@@ -161,6 +191,7 @@ export class UIController {
     feverFill: HTMLElement;
     feverLabel: HTMLElement;
     bossBanner: HTMLElement;
+    bossIcon: HTMLElement;
     bossName: HTMLElement;
     bossCutsLeft: HTMLElement;
     bossTimer: HTMLElement;
@@ -262,6 +293,7 @@ export class UIController {
       feverFill: byId('fever-fill'),
       feverLabel: byId('fever-label'),
       bossBanner: byId('boss-banner'),
+      bossIcon: byId('boss-icon'),
       bossName: byId('boss-name'),
       bossCutsLeft: byId('boss-cuts-left'),
       bossTimer: byId('boss-timer'),
@@ -551,7 +583,9 @@ export class UIController {
         const pct = Math.min(99, Math.round((snap.stageDishes / Math.max(1, snap.targetDishes)) * 100));
         this.els.reviveDayTag.textContent = `Day ${snap.day} · 剩余复活 ${snap.maxRevives - snap.reviveUsed} 次`;
         this.els.reviveHeadline.textContent = snap.boss
-          ? `章鱼王只差 ${snap.boss.cutsLeft} 刀！`
+          ? snap.boss.accent === 'noodle'
+            ? `手打乌冬只差 ${snap.boss.cutsLeft} 条！`
+            : `章鱼王只差 ${snap.boss.cutsLeft} 刀！`
           : `只差 ${remain} 单就过关！`;
         this.els.reviveSub.textContent =
           pct >= 55 ? '都已经切这么多了，现在放弃太可惜！' : '续命后直接清空炸弹与黑墨，轻松翻盘';
@@ -700,15 +734,18 @@ export class UIController {
     this.els.feverLabel.textContent = snap.feverActive ? '🔥 ×3 狂热!' : 'FEVER';
     this.els.feverLabel.classList.toggle('active', snap.feverActive);
 
-    // BOSS 章鱼王横幅
+    // BOSS 章鱼王 / 🍜 限时手打乌冬特供挑战横幅
     if (snap.boss) {
       this.els.bossBanner.classList.remove('hidden');
+      this.els.bossBanner.classList.toggle('noodle', snap.boss.accent === 'noodle');
+      this.els.bossIcon.textContent = snap.boss.icon ?? '👑';
       this.els.bossName.textContent = snap.boss.name;
-      this.els.bossCutsLeft.textContent = `剩 ${snap.boss.cutsLeft} 刀`;
+      this.els.bossCutsLeft.textContent = snap.boss.actionHint ?? `剩 ${snap.boss.cutsLeft} 刀`;
       this.els.bossTimer.textContent = `${snap.boss.timeLeft.toFixed(1)}s`;
       this.els.bossHpFill.style.width = `${Math.round(snap.boss.ratio * 100)}%`;
     } else {
       this.els.bossBanner.classList.add('hidden');
+      this.els.bossBanner.classList.remove('noodle');
     }
   }
 }

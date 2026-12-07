@@ -27,6 +27,15 @@ import { FOOD_RECIPES, NORMAL_FOOD_IDS, pickNextFood } from '../src/game/recipes
 import { evaluateCraftBonus, getChefRank } from '../src/game/engine';
 import { getStageConfig } from '../src/game/stages';
 import { createEmptyAdStats } from '../src/game/ads';
+import {
+  chopPrepStrip,
+  createPrepStrip,
+  hitTestStripPoint,
+  hitTestStripSegment,
+  patPrepStrip,
+  resetStripIds,
+  stepPrepStripPhysics,
+} from '../src/game/strips';
 import { undirectedAngleDiff } from '../src/game/math';
 import type { DishGroup } from '../src/game/types';
 
@@ -231,11 +240,14 @@ describe('guideline-free craft bonuses, recipes & progression', () => {
 describe('stage 1 progression, ice shell, VIP, stalker hazard & ads', () => {
   it('follows the IAA funnel difficulty curve across Day 1 to Day 5+', () => {
     const d1 = getStageConfig(1);
-    expect(d1.targetDishes).toBe(6);
+    expect(d1.targetDishes).toBe(7);
     expect(d1.iceChance).toBe(0);
     expect(d1.vipChance).toBe(0);
     expect(d1.hazardChance).toBe(0);
     expect(d1.hasBoss).toBe(false);
+    expect(d1.scriptedFoods).toContain('udon_dough');
+    expect(d1.scriptedFoods).toContain('sushi_roll');
+    expect(d1.scriptedFoods).toContain('cucumber');
 
     const d2 = getStageConfig(2);
     expect(d2.iceChance).toBeGreaterThan(0);
@@ -243,11 +255,13 @@ describe('stage 1 progression, ice shell, VIP, stalker hazard & ads', () => {
     expect(d2.hazardChance).toBeGreaterThan(0);
     expect(d2.hazardStalk).toBe(true);
     expect(d2.vipChance).toBe(0);
+    expect(d2.noodleChallenge?.cuts).toBe(9);
 
     const d3 = getStageConfig(3);
     expect(d3.vipChance).toBeGreaterThan(0);
     expect(d3.hasBoss).toBe(true);
     expect(d3.rushThresholdRatio).toBeGreaterThan(0);
+    expect(d3.noodleChallenge?.cuts).toBe(10);
 
     const d4 = getStageConfig(4);
     expect(d4.maxHazards).toBe(2);
@@ -312,5 +326,82 @@ describe('stage 1 progression, ice shell, VIP, stalker hazard & ads', () => {
     for (const k of keys as Array<keyof typeof stats>) {
       expect(stats[k]).toEqual({ clicks: 0, completions: 0, cancels: 0 });
     }
+  });
+});
+
+describe('prep strips: udon dough noodles, sushi roll & cucumber segments', () => {
+  it('requires 2 pats to flatten udon dough before producing soft noodle strands', () => {
+    resetStripIds();
+    const udon = createPrepStrip('udon_dough', 20, 215, 420, { totalCuts: 8, isSpecialOrder: true });
+    udon.cutCooldown = 0;
+
+    // 未拍扁前不能直接切面条
+    expect(chopPrepStrip(udon)).toBeNull();
+    expect(hitTestStripPoint(udon, 215, 420)).toBe(true);
+    expect(hitTestStripPoint(udon, 40, 210)).toBe(false);
+
+    const p1 = patPrepStrip(udon);
+    expect(p1.justFlattened).toBe(false);
+    expect(p1.patDone).toBe(1);
+    expect(chopPrepStrip(udon)).toBeNull();
+
+    const p2 = patPrepStrip(udon);
+    expect(p2.justFlattened).toBe(true);
+    expect(p2.patDone).toBe(2);
+
+    for (let i = 0; i < 60; i++) stepPrepStripPhysics(udon, 1 / 60, i / 60);
+    expect(udon.flatten).toBeGreaterThan(0.95);
+
+    // 连续切满 8 刀 → 8 根 7 节软体乌冬面条
+    for (let c = 1; c <= 8; c++) {
+      udon.cutCooldown = 0;
+      const res = chopPrepStrip(udon);
+      expect(res).not.toBeNull();
+      expect(res?.completed).toBe(c === 8);
+    }
+    expect(udon.noodles.length).toBe(8);
+    expect(udon.noodles[0].nodes.length).toBe(7);
+    expect(udon.cutRatio).toBe(1);
+
+    // 物理长期稳定无 NaN
+    for (let i = 0; i < 120; i++) stepPrepStripPhysics(udon, 1 / 60, i / 60);
+    for (const n of udon.noodles) {
+      for (const nd of n.nodes) {
+        expect(Number.isFinite(nd.x)).toBe(true);
+        expect(Number.isFinite(nd.y)).toBe(true);
+      }
+    }
+  });
+
+  it('chops sushi roll and cucumber immediately into domino discs and flags VIP overcut', () => {
+    resetStripIds();
+    const sushi = createPrepStrip('sushi_roll', 21, 215, 360, { totalCuts: 6, isVip: true });
+    expect(sushi.patNeeded).toBe(0);
+    expect(hitTestStripSegment(sushi, { x: 180, y: 290 }, { x: 180, y: 430 })).toBe(true);
+    expect(hitTestStripSegment(sushi, { x: 20, y: 200 }, { x: 50, y: 220 })).toBe(false);
+
+    for (let c = 1; c <= 6; c++) {
+      sushi.cutCooldown = 0;
+      const res = chopPrepStrip(sushi);
+      expect(res?.completed).toBe(c === 6);
+    }
+    expect(sushi.slices.length).toBe(6);
+    expect(sushi.slices[0].kind).toBe('sushi');
+
+    // 默认不允许过切；允许检测时正确标记 overcut
+    sushi.cutCooldown = 0;
+    expect(chopPrepStrip(sushi, false)).toBeNull();
+    const over = chopPrepStrip(sushi, true);
+    expect(over?.overcut).toBe(true);
+
+    const cuc = createPrepStrip('cucumber', 22, 215, 500, { totalCuts: 7 });
+    for (let c = 1; c <= 7; c++) {
+      cuc.cutCooldown = 0;
+      chopPrepStrip(cuc);
+    }
+    expect(cuc.slices.length).toBe(7);
+    expect(cuc.slices[0].kind).toBe('cucumber');
+    for (let i = 0; i < 60; i++) stepPrepStripPhysics(cuc, 1 / 60, i / 60);
+    expect(cuc.slices[0].tilt).toBeGreaterThan(0.95);
   });
 });

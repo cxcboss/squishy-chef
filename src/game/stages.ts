@@ -39,6 +39,15 @@ export interface StageConfig {
   bossCuts: number;
   /** BOSS 倒计时（秒） */
   bossPatience: number;
+  /** 中场「🍜 限时特供·手打乌冬」独占连切挑战（规定时间内拍扁+狂切指定条数！） */
+  noodleChallenge?: {
+    /** 已出餐达到该数量后触发 */
+    triggerAtDish: number;
+    /** 规定切面刀数 */
+    cuts: number;
+    /** 限时秒数 */
+    patience: number;
+  };
   /** 下一天新机制预告文案 */
   unlockHint?: string;
   /** 指定前几道菜顺序 */
@@ -51,11 +60,11 @@ const PRESET_STAGES: StageConfig[] = [
   {
     day: 1,
     title: '元气开业',
-    subtitle: '轻松切菜，感受 Q 弹手感！',
-    targetDishes: 6,
+    subtitle: '轻松切菜，体验拍面切面与太卷！',
+    targetDishes: 7,
     maxConcurrent: 2,
     spawnInterval: 1.95,
-    patienceScale: 1.22,
+    patienceScale: 1.25,
     iceChance: 0,
     iceHits: 2,
     vipChance: 0,
@@ -66,15 +75,15 @@ const PRESET_STAGES: StageConfig[] = [
     hasBoss: false,
     bossCuts: 0,
     bossPatience: 0,
-    unlockHint: '明天解锁：🧊 冰冻硬壳 & 🐡 游走河豚',
-    scriptedFoods: ['octopus', 'onsen_egg', 'cheese_mochi', 'daifuku', 'sakura_raindrop', 'watermelon'],
+    unlockHint: '明天解锁：🧊 冰冻硬壳 · 🐡 游走河豚 · 🍜 限时切面挑战！',
+    scriptedFoods: ['octopus', 'onsen_egg', 'udon_dough', 'sushi_roll', 'cheese_mochi', 'daifuku', 'cucumber'],
     allowedUnlockDish: 3,
   },
   {
     day: 2,
     title: '冰鲜早市',
-    subtitle: '先连点敲碎冰壳，小心游走河豚！',
-    targetDishes: 8,
+    subtitle: '敲冰壳 + 限时手打乌冬，小心河豚！',
+    targetDishes: 9,
     maxConcurrent: 2,
     spawnInterval: 1.8,
     patienceScale: 1.0,
@@ -88,14 +97,15 @@ const PRESET_STAGES: StageConfig[] = [
     hasBoss: false,
     bossCuts: 0,
     bossPatience: 0,
-    unlockHint: '明天解锁：👑 金边 VIP 精准单 & 章鱼王 BOSS！',
+    noodleChallenge: { triggerAtDish: 4, cuts: 9, patience: 10.5 },
+    unlockHint: '明天解锁：👑 金边 VIP 精准刀数 & 章鱼王 BOSS！',
     allowedUnlockDish: 3,
   },
   {
     day: 3,
     title: '午市爆单',
-    subtitle: 'VIP 单切够立刻停刀！章鱼王压轴',
-    targetDishes: 10,
+    subtitle: 'VIP 停刀 + 10 刀限时乌冬 + 章鱼王！',
+    targetDishes: 11,
     maxConcurrent: 3,
     spawnInterval: 1.52,
     patienceScale: 0.86,
@@ -109,14 +119,15 @@ const PRESET_STAGES: StageConfig[] = [
     hasBoss: true,
     bossCuts: 11,
     bossPatience: 12.2,
-    unlockHint: '明天解锁：双河豚夹击 · 深夜地狱高峰！',
+    noodleChallenge: { triggerAtDish: 5, cuts: 10, patience: 9.8 },
+    unlockHint: '明天解锁：双河豚夹击 · 11 刀极速切面！',
     allowedUnlockDish: 3,
   },
   {
     day: 4,
     title: '深夜食堂',
-    subtitle: '冰壳 + VIP + 双河豚，手速与急刹考验！',
-    targetDishes: 12,
+    subtitle: '冰壳 + VIP + 双河豚 + 极速手打面！',
+    targetDishes: 13,
     maxConcurrent: 3,
     spawnInterval: 1.32,
     patienceScale: 0.77,
@@ -130,6 +141,7 @@ const PRESET_STAGES: StageConfig[] = [
     hasBoss: true,
     bossCuts: 13,
     bossPatience: 11.4,
+    noodleChallenge: { triggerAtDish: 6, cuts: 11, patience: 9.2 },
     unlockHint: '明天继续升级：主厨星级地狱考级！',
     allowedUnlockDish: 3,
   },
@@ -162,6 +174,11 @@ export function getStageConfig(day: number): StageConfig {
     hasBoss: true,
     bossCuts: Math.min(20, 13 + extra * 2),
     bossPatience: Math.max(9.6, 11.2 - extra * 0.25),
+    noodleChallenge: {
+      triggerAtDish: Math.min(10, 6 + Math.floor(extra * 0.8)),
+      cuts: Math.min(16, 11 + extra),
+      patience: Math.max(7.8, 9.2 - extra * 0.22),
+    },
     unlockHint: '挑战更高营业天数，冲击传说主厨！',
     allowedUnlockDish: 3,
   };

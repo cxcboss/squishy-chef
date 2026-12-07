@@ -9,12 +9,14 @@ import {
   type OozePuddle,
   type PlatedGarnish,
   type PolyVertex,
+  type PrepStrip,
   type SlicePiece,
   type Tentacle,
   type Vec2,
 } from './types';
 import { clamp, easeInOutCubic, easeOutCubic, hexToRgba, TAU } from './math';
 import { FOOD_RECIPES } from './recipes';
+import { drawPrepStrip, drawPrepStripLabel } from './stripRenderer';
 import type { EffectsManager } from './effects';
 import type { ProceduralTextures } from './textures';
 
@@ -31,6 +33,7 @@ export interface RenderState {
   shakeRoll: number;
   pieces: SlicePiece[];
   tentacles: Tentacle[];
+  strips: PrepStrip[];
   groups: Map<number, DishGroup>;
   hands: DeliveryHand[];
   garnishes: PlatedGarnish[];
@@ -336,6 +339,11 @@ export class GameRenderer {
       }
     }
 
+    // 贴板连切型食材（手打乌冬面团 / 日式太卷寿司 / 冰脆小黄瓜）
+    for (const strip of state.strips) {
+      drawPrepStrip(ctx, strip, state.groups.get(strip.groupId), state.time, state.textures);
+    }
+
     for (const piece of sortedPieces) {
       this.drawSlicePiece(ctx, piece, state);
     }
@@ -347,6 +355,9 @@ export class GameRenderer {
 
     // 无虚线纯净目标胶囊与河豚/急冻警示标签（绘制在所有食材主体上方，爆单同屏绝不被遮挡！）
     this.drawDishLabels(ctx, state);
+    for (const strip of state.strips) {
+      drawPrepStripLabel(ctx, strip, state.groups.get(strip.groupId), state.time);
+    }
 
     // 标题页：仅在下方/侧边划过一道轻盈的柔光手势引导弧（彻底去掉硬虚线！）
     if (state.isTitle) {
@@ -999,6 +1010,52 @@ export class GameRenderer {
       ctx.fillStyle = '#65a858';
       ctx.beginPath();
       ctx.arc(0, 0, 3, 0, TAU);
+      ctx.fill();
+    } else if (recipe.id === 'udon_dough') {
+      ctx.fillStyle = '#fffaf0';
+      ctx.beginPath();
+      ctx.roundRect(-13, -9, 26, 18, 8);
+      ctx.fill();
+      ctx.strokeStyle = '#dfd0b4';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(196, 172, 136, 0.55)';
+      ctx.lineWidth = 1.4;
+      for (const lx of [-6, 0, 6]) {
+        ctx.beginPath();
+        ctx.moveTo(lx, -7);
+        ctx.lineTo(lx, 7);
+        ctx.stroke();
+      }
+    } else if (recipe.id === 'sushi_roll') {
+      ctx.fillStyle = '#1f3628';
+      ctx.beginPath();
+      ctx.roundRect(-13, -8, 26, 16, 6);
+      ctx.fill();
+      ctx.fillStyle = '#fffdf7';
+      ctx.beginPath();
+      ctx.ellipse(-8, 0, 5, 6.2, 0, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = '#ff6e42';
+      ctx.beginPath();
+      ctx.arc(-9, -1.5, 2, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = '#ffd048';
+      ctx.beginPath();
+      ctx.arc(-6.6, 1.2, 1.8, 0, TAU);
+      ctx.fill();
+    } else if (recipe.id === 'cucumber') {
+      ctx.fillStyle = '#42a846';
+      ctx.beginPath();
+      ctx.roundRect(-14, -6, 28, 12, 6);
+      ctx.fill();
+      ctx.fillStyle = '#e0f6cf';
+      ctx.beginPath();
+      ctx.ellipse(-10, 0, 3.6, 4.8, 0, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = '#ffe052';
+      ctx.beginPath();
+      ctx.arc(13.5, 0, 2.2, 0, TAU);
       ctx.fill();
     } else if (recipe.id === 'watermelon') {
       ctx.fillStyle = '#3f9147';

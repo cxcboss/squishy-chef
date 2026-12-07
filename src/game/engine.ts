@@ -10,6 +10,7 @@ import {
   type HudSnapshot,
   type KnifeId,
   type PlatedGarnish,
+  type PrepStrip,
   type PropId,
   type SaveData,
   type SlicePiece,
@@ -21,6 +22,16 @@ import { pointInPolygon } from './polygon';
 import { FOOD_RECIPES, KNIFE_SKINS, pickNextFood } from './recipes';
 import { getStageConfig, type StageConfig } from './stages';
 import { createEmptyAdStats, MockRewardedAdService, type AdPlacement } from './ads';
+import {
+  chopPrepStrip,
+  createPrepStrip,
+  hitTestStripPoint,
+  hitTestStripSegment,
+  patPrepStrip,
+  resetStripIds,
+  startStripServe,
+  stepPrepStripPhysics,
+} from './strips';
 import {
   applyBladeIndent,
   applyJiggleImpulse,
@@ -56,6 +67,8 @@ const VIP_ELIGIBLE_FOODS: readonly FoodId[] = [
   'tamago',
   'shrimp',
   'tofu',
+  'sushi_roll',
+  'cucumber',
 ];
 
 interface ActivePointer {
@@ -67,8 +80,10 @@ interface ActivePointer {
   movedDist: number;
   lastTime: number;
   slicedAnything: boolean;
-  /** 本次按下是否已经敲击过冰壳（避免抬手再触发普通 poke） */
+  /** 本次按下是否已经敲击过冰壳或拍切过连切面团（避免抬手再触发普通 poke） */
   tappedIce: boolean;
+  /** 同一笔画滑切连切食材的节流时间戳（支持 Z 字来回连锯！） */
+  lastStripSlashAt: number;
 }
 
 interface QueuedSlash {
@@ -228,6 +243,7 @@ export class SquishyChefEngine {
   private stageConfig: StageConfig = getStageConfig(1);
   private stageDishes = 0;
   private stageSpawnedNormal = 0;
+  private noodleSpawnedInStage = false;
   private bossSpawnedInStage = false;
   private isRushHour = false;
   private rushAnnounced = false;
@@ -262,6 +278,7 @@ export class SquishyChefEngine {
 
   private pieces: SlicePiece[] = [];
   private tentacles: Tentacle[] = [];
+  private strips: PrepStrip[] = [];
   private groups = new Map<number, DishGroup>();
   private hands: DeliveryHand[] = [];
   private garnishes: PlatedGarnish[] = [];
@@ -344,6 +361,23 @@ export class SquishyChefEngine {
           isVip: p.isVip,
         })),
         tentacles: this.tentacles.length,
+        strips: this.strips.map((s) => ({
+          id: s.id,
+          recipeId: s.recipeId,
+          kind: s.kind,
+          x: s.x,
+          y: s.y,
+          patDone: s.patDone,
+          patNeeded: s.patNeeded,
+          flatten: s.flatten,
+          cutsDone: s.cutsDone,
+          totalCuts: s.totalCuts,
+          noodles: s.noodles.length,
+          slices: s.slices.length,
+          isVip: s.isVip,
+          isSpecialOrder: s.isSpecialOrder,
+          serving: s.serving,
+        })),
         oozePuddles: this.effects.oozePuddles.length,
         cheeseStrands: this.effects.cheeseStrands.length,
         inkBlots: this.effects.inkBlots.length,
@@ -365,7 +399,15 @@ export class SquishyChefEngine {
         id: FoodId,
         x?: number,
         y?: number,
-        opts?: { iceHits?: number; isVip?: boolean; requiredCuts?: number; stalk?: boolean }
+        opts?: {
+          iceHits?: number;
+          isVip?: boolean;
+          requiredCuts?: number;
+          stalk?: boolean;
+          isSpecialOrder?: boolean;
+          preFlattened?: boolean;
+          patience?: number;
+        }
       ) => {
         this.spawnDishNow(id, x, y, 0, 0, 12, 0, opts);
       },
@@ -562,6 +604,7 @@ export class SquishyChefEngine {
     this.stageStartScore = this.score;
     this.stageDishes = 0;
     this.stageSpawnedNormal = 0;
+    this.noodleSpawnedInStage = false;
     this.bossSpawnedInStage = false;
     this.isRushHour = false;
     this.rushAnnounced = false;
@@ -793,6 +836,31 @@ export class SquishyChefEngine {
         continue;
       }
 
+      // 贴板连切型食材（乌冬面团 / 太卷寿司 / 小黄瓜）：一闪瞬间整齐全切好 + 爆手粉/脆屑 + 完美上菜！
+      if (g.isStrip) {
+        const strip = this.strips.find((s) => s.groupId === g.id && !s.serving && !s.removing);
+        if (strip) {
+          strip.patDone = strip.patNeeded;
+          strip.flatten = 1;
+          while (strip.cutsDone < strip.totalCuts) {
+            strip.cutCooldown = 0;
+            chopPrepStrip(strip, false);
+          }
+          const r = FOOD_RECIPES[strip.recipeId];
+          this.effects.spawnSliceBurst(strip.x, strip.y, Math.PI * 0.5, strip.fullHeight, r.palette.juice, r.palette.juiceLight, {
+            craftBonus: true,
+            profile: r.cutEffects,
+            intensity: 1.0,
+          });
+        }
+        clearedNormal++;
+        g.cutsDone = g.requiredCuts;
+        g.craftBonusCount++;
+        this.slices += 3;
+        totalServeBonus += this.serveGroup(g, true, true);
+        continue;
+      }
+
       // 普通 & VIP 食材：破冰 + 爆汁 + 完美上菜！
       clearedNormal++;
       for (const p of this.pieces) {
@@ -861,9 +929,10 @@ export class SquishyChefEngine {
         g.state = 'disarmed';
         clearedHazardIds.add(g.id);
       } else if (g.state === 'active') {
-        g.patience = g.isBoss
-          ? Math.min(g.maxPatience + 4, g.patience + 8.5)
-          : g.maxPatience;
+        g.patience =
+          g.isBoss || g.isSpecialOrder
+            ? Math.min(g.maxPatience + 4, g.patience + 8.5)
+            : g.maxPatience;
       }
     }
     if (clearedHazardIds.size > 0) {
@@ -930,8 +999,10 @@ export class SquishyChefEngine {
 
   private resetWorldObjects(): void {
     resetEntityIds();
+    resetStripIds();
     this.pieces.length = 0;
     this.tentacles.length = 0;
+    this.strips.length = 0;
     this.groups.clear();
     this.hands.length = 0;
     this.garnishes.length = 0;
@@ -978,8 +1049,11 @@ export class SquishyChefEngine {
       }
       const w = this.clientToWorld(e.clientX, e.clientY);
 
-      // 🧊 敲冰在 pointerdown 立刻响应，手机连点“哒哒哒”三下破冰零延迟！
-      const tappedIce = this.phase === 'playing' ? this.tryTapIceAt(w.x, w.y) : false;
+      // 🧊 敲冰 & 🍜 贴板连切（拍面团 / 哒哒哒连点剁切）在 pointerdown 立即响应零延迟！
+      const tappedIce =
+        this.phase === 'playing'
+          ? this.tryTapIceAt(w.x, w.y) || this.tryTapStripAt(w.x, w.y)
+          : false;
 
       this.pointers.set(e.pointerId, {
         id: e.pointerId,
@@ -991,6 +1065,7 @@ export class SquishyChefEngine {
         lastTime: performance.now(),
         slicedAnything: false,
         tappedIce,
+        lastStripSlashAt: tappedIce ? this.simTime : -1,
       });
       this.hoverWorld = w;
       this.activeBlade.x = w.x;
@@ -1121,6 +1196,183 @@ export class SquishyChefEngine {
       return true;
     }
     return false;
+  }
+
+  /**
+   * 🍜🍣🥒 轻点/高频连点操作贴板连切食材（拍扁面团 / 哒哒哒自动推进剁切！）
+   */
+  private tryTapStripAt(wx: number, wy: number): boolean {
+    for (let i = this.strips.length - 1; i >= 0; i--) {
+      const strip = this.strips[i];
+      if (!hitTestStripPoint(strip, wx, wy, 30)) continue;
+      return this.interactWithStrip(strip);
+    }
+    return false;
+  }
+
+  /**
+   * 统一执行一次连切食材交互（拍扁面团 或 切下一根面条/一片寿司/一片黄瓜）
+   * - 支持 FEVER 狂热金刀一刀双切（极速连斩超爽！）
+   * - 支持 VIP 精准段数过切判定（带 0.28s 防误判宽限）
+   */
+  private interactWithStrip(strip: PrepStrip): boolean {
+    const group = this.groups.get(strip.groupId);
+    if (!group || group.state === 'served' || group.state === 'expired') return false;
+    const recipe = FOOD_RECIPES[strip.recipeId];
+
+    // 阶段 ①：乌冬面团先拍扁 2 下展开成手打面皮（滑切也宽容帮忙拍 1 下，绝不卡死！）
+    if (strip.patDone < strip.patNeeded) {
+      // 冷却中返回 false，避免 pointerdown 误置 lastStripSlashAt 而吞掉紧随其后的滑切
+      if (strip.cutCooldown > 0) return false;
+      const res = patPrepStrip(strip);
+      this.sound.playDoughPat(res.patDone);
+      this.sound.vibrate(res.justFlattened ? 14 : 8);
+      this.addTrauma(res.justFlattened ? 0.22 : 0.12);
+      this.effects.spawnPokeRipple(strip.x, strip.y, '#fff8e8');
+      this.effects.spawnSliceBurst(strip.x, strip.y, 0, 88, '#fffaf0', '#ffffff', {
+        profile: recipe.cutEffects,
+        intensity: res.justFlattened ? 0.95 : 0.55,
+      });
+      this.addScore(15);
+      if (res.justFlattened) {
+        this.effects.spawnText(
+          strip.x,
+          strip.y - strip.fullHeight * 0.5 - 18,
+          `面皮展开! 快切 ${strip.totalCuts} 条!`,
+          '#ffe066',
+          19
+        );
+      } else {
+        this.effects.spawnText(
+          strip.x,
+          strip.y - 44,
+          `噗叽! 再拍 ${res.patNeeded - res.patDone} 下`,
+          '#fff6dc',
+          17
+        );
+      }
+      this.hudDirty = true;
+      return true;
+    }
+
+    // 阶段 ②：已完成状态下检查 VIP 过切
+    if (group.state === 'finishing') {
+      if (group.isVip && !this.feverActive && group.vipGraceTimer <= 0) {
+        this.handleStripVipOvercut(strip, group);
+        return true;
+      }
+      return false;
+    }
+
+    // FEVER 狂热金刀下，普通/特供连切一刀顶 2 刀（VIP 单保持单刀精准，防止失控！）
+    const repeat = this.feverActive && !group.isVip ? 2 : 1;
+    let didChop = false;
+
+    for (let rIdx = 0; rIdx < repeat; rIdx++) {
+      if (rIdx > 0) strip.cutCooldown = 0;
+      const hit = chopPrepStrip(strip, false);
+      if (!hit) break;
+      didChop = true;
+
+      // 主厨刀瞬移到落刀处干脆下压 + 沾染对应面粉/清汁！
+      const cutX = hit.cutX;
+      const cutY = hit.cutY;
+      this.activeBlade.x = cutX;
+      this.activeBlade.y = cutY;
+      this.activeBlade.angle = -Math.PI * 0.46 + randRange(-0.08, 0.08);
+      this.activeBlade.chopDip = 1;
+      this.activeBlade.visible = true;
+      this.activeBlade.hideTimer = 0.44;
+      this.activeBlade.stainColor = recipe.palette.juice;
+      this.activeBlade.stainAlpha = strip.kind === 'udon' ? 0.55 : 0.72;
+
+      this.slices++;
+      this.combo++;
+      if (this.combo > this.maxCombo) this.maxCombo = this.combo;
+      if (this.combo > this.save.bestCombo) this.save.bestCombo = this.combo;
+      this.comboTimer = this.feverActive ? 2.8 : 2.15;
+
+      const comboMult = 1 + Math.min(12, Math.floor(this.combo / 3)) * 0.2;
+      const feverMult = this.feverActive ? 3 : 1;
+      const earned = Math.round(recipe.slicePoints * comboMult * feverMult);
+      this.addScore(earned);
+
+      if (!this.feverActive && this.mode === 'classic') {
+        this.fever = Math.min(PHYSICS.feverMax, this.fever + (strip.isSpecialOrder ? 5.6 : 4.2));
+        if (this.fever >= PHYSICS.feverMax) {
+          this.activateFever(PHYSICS.feverDuration);
+        }
+      }
+
+      if (rIdx === 0) {
+        this.sound.playSlice(recipe.sound, this.combo, hit.completed);
+        this.sound.vibrate(hit.completed ? 16 : 6);
+        this.addTrauma(hit.completed ? 0.28 : 0.085);
+      }
+
+      this.effects.spawnSliceBurst(
+        cutX,
+        cutY,
+        Math.PI * 0.5,
+        strip.fullHeight * 0.85,
+        recipe.palette.juice,
+        recipe.palette.juiceLight,
+        {
+          craftBonus: hit.completed,
+          profile: recipe.cutEffects,
+          intensity: strip.kind === 'udon' ? 0.58 : 0.52,
+        }
+      );
+
+      group.cutsDone = strip.cutsDone;
+
+      if (hit.completed) {
+        group.state = 'finishing';
+        group.craftBonusCount++;
+        this.perfectCount++;
+        if (group.isVip) {
+          group.vipGraceTimer = 0.34;
+          group.finishDelay = 0.96;
+          this.effects.spawnText(strip.x, strip.y - strip.fullHeight * 0.5 - 22, '✋ VIP 停刀!', '#ffe066', 19);
+        } else {
+          const title =
+            strip.kind === 'udon'
+              ? '🍜 完美手打乌冬!'
+              : strip.kind === 'sushi'
+                ? '🍣 整齐太卷!'
+                : '🥒 脆嫩满盘!';
+          this.effects.spawnConfetti(strip.x, strip.y, strip.isSpecialOrder ? 32 : 14);
+          this.effects.spawnText(strip.x, strip.y - strip.fullHeight * 0.5 - 22, title, '#ffe066', 22, `+${earned}`);
+          group.finishDelay = strip.isSpecialOrder ? 0.95 : this.mode === 'zen' ? 1.15 : 0.72;
+        }
+        break;
+      }
+      // 底部顶层胶囊与顶部横幅已实时显示切段计数，连切中途不弹出 x/N 漂字以保持案面干净
+    }
+
+    if (didChop) {
+      this.hudDirty = true;
+    }
+    return didChop;
+  }
+
+  private handleStripVipOvercut(strip: PrepStrip, group: DishGroup): void {
+    group.state = 'expired';
+    strip.removing = true;
+    this.effects.spawnOvercutFail(strip.x, strip.y);
+    this.effects.spawnText(
+      strip.x,
+      strip.y - 34,
+      'VIP 过切作废!',
+      '#ff6b6b',
+      22,
+      '切够段数要立刻停手哦'
+    );
+    this.sound.playOvercutFail();
+    this.sound.vibrate([26, 30, 36]);
+    this.addTrauma(0.5);
+    this.combo = 0;
+    this.loseLife();
   }
 
   public resize(): void {
@@ -1327,6 +1579,16 @@ export class SquishyChefEngine {
       }
     }
 
+    // 更新贴板连切型食材（面团拍扁弹簧 / 软体乌冬面条 / 骨牌寿司段与黄瓜片）
+    for (let i = this.strips.length - 1; i >= 0; i--) {
+      const strip = this.strips[i];
+      stepPrepStripPhysics(strip, dt, this.simTime);
+      if ((strip.serving && strip.serveT >= 1) || (strip.removing && strip.alpha <= 0.02)) {
+        if (strip.serving) this.addPlateGarnish(strip.recipeId);
+        this.strips.splice(i, 1);
+      }
+    }
+
     if (this.phase !== 'playing') return;
 
     if (this.combo > 0) {
@@ -1385,6 +1647,9 @@ export class SquishyChefEngine {
               // BOSS 溜走扣心；若玩家复活，允许重新召唤 BOSS
               this.bossSpawnedInStage = false;
               this.loseLife();
+            } else if (g.isSpecialOrder) {
+              this.dismissGroup(g, '切面超时!', '#ff8787');
+              this.loseLife();
             } else {
               this.dismissGroup(g, '超时漏单!', '#ff8787');
               this.loseLife();
@@ -1394,7 +1659,8 @@ export class SquishyChefEngine {
       } else if (g.state === 'served' || g.state === 'expired' || g.state === 'disarmed') {
         const stillHas =
           this.pieces.some((p) => p.groupId === gid) ||
-          this.tentacles.some((t) => t.groupId === gid);
+          this.tentacles.some((t) => t.groupId === gid) ||
+          this.strips.some((s) => s.groupId === gid);
         if (!stillHas) this.groups.delete(gid);
       }
     }
@@ -1421,12 +1687,21 @@ export class SquishyChefEngine {
   }
 
   private stepSpawner(dt: number): void {
-    const activeGroups = Array.from(this.groups.values()).filter(
+    const allGroups = Array.from(this.groups.values());
+    const activeGroups = allGroups.filter(
       (g) => g.state === 'active' || g.state === 'entering'
     );
     const activeNormal = activeGroups.filter((g) => !g.isHazard && !g.isBoss);
     const activeHazards = activeGroups.filter((g) => g.isHazard);
-    const hasBoss = activeGroups.some((g) => g.isBoss);
+    const finishingNormal = allGroups.some(
+      (g) => g.state === 'finishing' && !g.isHazard && !g.isBoss
+    );
+    // 保护 BOSS 章鱼王与限时特供乌冬：在 finishing 撒花展示期间也不提前刷出重叠新单
+    const hasBoss = allGroups.some(
+      (g) =>
+        (g.isBoss || g.isSpecialOrder) &&
+        (g.state === 'active' || g.state === 'entering' || g.state === 'finishing')
+    );
     const pendingNormalHands = this.hands.filter((h) => h.recipeId !== 'puffer_bomb').length;
 
     if (hasBoss) return;
@@ -1435,6 +1710,39 @@ export class SquishyChefEngine {
       const normalTarget = this.stageConfig.hasBoss
         ? this.stageConfig.targetDishes - 1
         : this.stageConfig.targetDishes;
+
+      // 🍜 中场「限时特供·手打乌冬」独占连切挑战（等台面彻底清空后铺开一整张大面团！）
+      const nc = this.stageConfig.noodleChallenge;
+      if (nc && !this.noodleSpawnedInStage && this.stageDishes >= nc.triggerAtDish && this.stageDishes < normalTarget) {
+        if (activeNormal.length === 0 && !finishingNormal && pendingNormalHands === 0) {
+          this.noodleSpawnedInStage = true;
+          this.stageSpawnedNormal++;
+          this.spawnDishNow(
+            'udon_dough',
+            WORLD.board.x + WORLD.board.w * 0.5,
+            WORLD.board.y + WORLD.board.h * 0.52,
+            0,
+            0,
+            46,
+            120,
+            {
+              requiredCuts: nc.cuts,
+              isSpecialOrder: true,
+              patience: nc.patience,
+            }
+          );
+          this.effects.spawnText(
+            WORLD.width * 0.5,
+            228,
+            '🍜 限时手打乌冬！',
+            '#ffe066',
+            25,
+            `拍扁 2 下 · 狂切 ${nc.cuts} 条`
+          );
+          this.sound.playServeBell(true);
+        }
+        return;
+      }
 
       // 普通订单已全部完成
       if (this.stageDishes >= normalTarget) {
@@ -1467,13 +1775,17 @@ export class SquishyChefEngine {
         pendingNormalHands;
       if (inflightCount >= normalTarget) return;
 
-      const maxConcurrent = this.isRushHour
-        ? Math.min(3, this.stageConfig.maxConcurrent + 1)
-        : this.feverActive
-          ? 3
-          : this.stageConfig.day === 1 && this.stageDishes < 2
-            ? 1
-            : this.stageConfig.maxConcurrent;
+      // 已有宽大贴板连切食材时适当控制同屏密度，保证切面条/寿司段不拥挤
+      const hasActiveStrip = this.strips.some((s) => !s.serving && !s.removing);
+      const maxConcurrent = hasActiveStrip
+        ? 2
+        : this.isRushHour
+          ? Math.min(3, this.stageConfig.maxConcurrent + 1)
+          : this.feverActive
+            ? 3
+            : this.stageConfig.day === 1 && this.stageDishes < 2
+              ? 1
+              : this.stageConfig.maxConcurrent;
 
       if (activeNormal.length + pendingNormalHands >= maxConcurrent) return;
 
@@ -1548,6 +1860,11 @@ export class SquishyChefEngine {
         const d = Math.hypot(cand.x - p.x, cand.y - p.y);
         if (d < minD) minD = d;
       }
+      for (const s of this.strips) {
+        if (s.serving || s.removing) continue;
+        const d = Math.hypot((cand.x - s.x) * 0.55, cand.y - s.y);
+        if (d < minD) minD = d;
+      }
       if (minD > bestMinDist) {
         bestMinDist = minD;
         best = cand;
@@ -1600,12 +1917,115 @@ export class SquishyChefEngine {
     vy = 0,
     z = 42,
     vz = 110,
-    override?: { iceHits?: number; isVip?: boolean; requiredCuts?: number; stalk?: boolean }
+    override?: {
+      iceHits?: number;
+      isVip?: boolean;
+      requiredCuts?: number;
+      stalk?: boolean;
+      isSpecialOrder?: boolean;
+      preFlattened?: boolean;
+      patience?: number;
+    }
   ): void {
     const recipe = FOOD_RECIPES[recipeId];
+    const gid = this.nextGroupId++;
+
+    // 🍜🍣🥒 贴板连切型食材专用分支（手打乌冬面团 / 太卷寿司 / 冰脆小黄瓜）
+    if (recipe.stripConfig) {
+      const isSpecialOrder = Boolean(override?.isSpecialOrder);
+      if (isSpecialOrder) this.noodleSpawnedInStage = true;
+      const isVip =
+        override?.isVip ??
+        (!isSpecialOrder &&
+          recipe.stripConfig.kind !== 'udon' &&
+          this.mode === 'classic' &&
+          this.stageConfig.vipChance > 0 &&
+          Math.random() < this.stageConfig.vipChance * 0.65);
+
+      const defaultSpot = (() => {
+        const cx = WORLD.board.x + WORLD.board.w * 0.5;
+        if (isSpecialOrder) return { x: cx, y: WORLD.board.y + WORLD.board.h * 0.52 };
+        // 在上/中/下三个水平宽带中挑选最空旷的一行，绝不和其他菜挤在一起！
+        const lanes = [
+          WORLD.board.y + 128,
+          WORLD.board.y + WORLD.board.h * 0.5,
+          WORLD.board.y + WORLD.board.h - 122,
+        ];
+        let bestY = lanes[1];
+        let bestClear = -1;
+        for (const ly of lanes) {
+          let clear = 9999;
+          for (const p of this.pieces) {
+            if (!p.serving && !p.removing) clear = Math.min(clear, Math.abs(p.y - ly));
+          }
+          for (const s of this.strips) {
+            if (!s.serving && !s.removing) clear = Math.min(clear, Math.abs(s.y - ly));
+          }
+          if (clear > bestClear) {
+            bestClear = clear;
+            bestY = ly;
+          }
+        }
+        return { x: cx, y: bestY };
+      })();
+
+      const spot = x !== undefined && y !== undefined ? { x, y } : defaultSpot;
+      const requiredCuts =
+        override?.requiredCuts ??
+        (isVip
+          ? recipe.stripConfig.kind === 'sushi'
+            ? 5
+            : 6
+          : this.mode === 'classic' && this.stageConfig.day === 1 && recipe.id === 'udon_dough'
+            ? 6
+            : recipe.requiredCuts);
+
+      const strip = createPrepStrip(recipeId, gid, spot.x, spot.y, {
+        totalCuts: requiredCuts,
+        isVip,
+        isSpecialOrder,
+        z,
+        vz,
+        preFlattened: override?.preFlattened,
+      });
+      this.strips.push(strip);
+
+      const maxPatience =
+        this.mode === 'zen'
+          ? 9999
+          : override?.patience ??
+            recipe.patience * Math.max(0.78, this.stageConfig.patienceScale) + (isVip ? 0.8 : 0);
+
+      this.groups.set(gid, {
+        id: gid,
+        recipeId,
+        cutsDone: 0,
+        requiredCuts,
+        craftBonusCount: 0,
+        cutAngles: [],
+        patience: maxPatience,
+        maxPatience,
+        state: 'active',
+        finishDelay: 0,
+        isBoss: false,
+        isHazard: false,
+        isVip,
+        vipGraceTimer: 0,
+        hazardStalk: false,
+        isStrip: true,
+        isSpecialOrder,
+        inkTimer: 99,
+        pieceCount: 1,
+      });
+
+      this.markDiscovered(recipeId);
+      this.sound.playBounce(0.55, recipe.stripConfig.kind === 'udon');
+      this.hudDirty = true;
+      return;
+    }
+
     const spot =
       x !== undefined && y !== undefined ? { x, y } : this.pickFreeBoardSpot(recipe.isBoss ?? false);
-    const gid = this.nextGroupId++;
 
     // 按当前关卡决定是否附带 🧊 冰冻硬壳 或 👑 VIP 精准刀数
     let iceHits = override?.iceHits ?? 0;
@@ -1746,6 +2166,22 @@ export class SquishyChefEngine {
           this.sound.playIceClink(true);
           this.sound.vibrate(10);
           this.addTrauma(0.16);
+        }
+      }
+    }
+
+    // 0b. 🍜🍣🥒 滑切穿过贴板连切食材（支持来回 Z 字锯切，自动 0.088s 节流防同一帧重复触发）
+    if (this.phase === 'playing' && this.strips.length > 0) {
+      for (let i = this.strips.length - 1; i >= 0; i--) {
+        const strip = this.strips[i];
+        if (!hitTestStripSegment(strip, a, b, 18)) continue;
+        if (ptr && this.simTime - ptr.lastStripSlashAt < 0.145) continue;
+        if (this.interactWithStrip(strip)) {
+          if (ptr) {
+            ptr.slicedAnything = true;
+            ptr.lastStripSlashAt = this.simTime;
+          }
+          break;
         }
       }
     }
@@ -2194,6 +2630,13 @@ export class SquishyChefEngine {
       t.serveStartX = t.nodes[0]?.x ?? WORLD.width * 0.5;
       t.serveStartY = t.nodes[0]?.y ?? 380;
     }
+    for (const s of this.strips) {
+      if (s.groupId !== group.id) continue;
+      startStripServe(s);
+      avgX += s.x;
+      avgY += s.y;
+      count++;
+    }
 
     let earnedBonus = 0;
     if (awardPoints && !isDemoDish) {
@@ -2273,6 +2716,12 @@ export class SquishyChefEngine {
       if (t.groupId !== group.id) continue;
       t.alpha = 0;
     }
+    for (const s of this.strips) {
+      if (s.groupId !== group.id) continue;
+      s.removing = true;
+      lx = s.x;
+      ly = s.y;
+    }
     this.effects.spawnText(lx, ly - 24, label, color, 20);
   }
 
@@ -2293,7 +2742,7 @@ export class SquishyChefEngine {
 
   private hasActiveBoss(): boolean {
     for (const g of this.groups.values()) {
-      if (g.isBoss && (g.state === 'active' || g.state === 'finishing')) return true;
+      if ((g.isBoss || g.isSpecialOrder) && (g.state === 'active' || g.state === 'finishing')) return true;
     }
     return false;
   }
@@ -2306,6 +2755,23 @@ export class SquishyChefEngine {
           ratio: clamp(1 - g.cutsDone / g.requiredCuts, 0, 1),
           cutsLeft: Math.max(0, g.requiredCuts - g.cutsDone),
           timeLeft: Math.max(0, g.patience),
+          icon: '👑',
+          accent: 'boss',
+          actionHint: `剩 ${Math.max(0, g.requiredCuts - g.cutsDone)} 刀`,
+        };
+      }
+      if (g.isSpecialOrder && (g.state === 'active' || g.state === 'finishing')) {
+        const strip = this.strips.find((s) => s.groupId === g.id);
+        const needPat = strip ? Math.max(0, strip.patNeeded - strip.patDone) : 0;
+        const left = Math.max(0, g.requiredCuts - g.cutsDone);
+        return {
+          name: '限时手打乌冬',
+          ratio: clamp(1 - g.cutsDone / g.requiredCuts, 0, 1),
+          cutsLeft: left,
+          timeLeft: Math.max(0, g.patience),
+          icon: '🍜',
+          accent: 'noodle',
+          actionHint: needPat > 0 ? `先拍 ${needPat} 下` : left === 0 ? '✓ 完成!' : `剩 ${left} 条`,
         };
       }
     }
@@ -2405,6 +2871,7 @@ export class SquishyChefEngine {
         shakeRoll,
         pieces: this.pieces,
         tentacles: this.tentacles,
+        strips: this.strips,
         groups: this.groups,
         hands: this.hands,
         garnishes: this.garnishes,

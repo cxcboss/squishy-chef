@@ -29,18 +29,46 @@ export type FoodId =
   | 'shrimp'
   | 'watermelon'
   | 'matcha_pudding'
+  | 'udon_dough'
+  | 'sushi_roll'
+  | 'cucumber'
   | 'boss_octopus'
   | 'puffer_bomb';
 
 export type KnifeId = 'hinoki' | 'sakura' | 'jade' | 'gold';
 
-export type SoundMaterial = 'squish' | 'jelly' | 'firm' | 'crisp' | 'wet' | 'ooze' | 'bomb';
+export type SoundMaterial = 'squish' | 'jelly' | 'firm' | 'crisp' | 'wet' | 'ooze' | 'dough' | 'bomb';
 
 /** 食材表面材质渲染类型（打破统一塑料高光，形成强烈食欲反差） */
 export type SurfaceFinish = 'glossy' | 'matte_powder' | 'translucent' | 'crystal' | 'jade' | 'toasted';
 
 /** 食材自由切工目标类型（无虚线束缚，达成特色刀工触发惊喜暴击！） */
-export type CutGoalKind = 'even_split' | 'slices' | 'dice' | 'tentacles' | 'ooze' | 'stretch' | 'burst' | 'avoid';
+export type CutGoalKind =
+  | 'even_split'
+  | 'slices'
+  | 'dice'
+  | 'tentacles'
+  | 'ooze'
+  | 'stretch'
+  | 'burst'
+  | 'noodles'
+  | 'segments'
+  | 'avoid';
+
+/** 贴板连切型食材种类（面团切面条 / 太卷切段 / 黄瓜切片） */
+export type StripKind = 'udon' | 'sushi' | 'cucumber';
+
+export interface StripConfig {
+  kind: StripKind;
+  /** 切之前需要拍扁的次数（如乌冬面团先拍 2 下压成面皮，寿司/黄瓜为 0） */
+  patNeeded: number;
+  /** 展开后主体的逻辑宽度 */
+  width: number;
+  /** 展开后主体的逻辑高度 */
+  height: number;
+  /** 进度单位词（条 / 段 / 片） */
+  unitLabel: string;
+}
 
 /** 差异化切割物理反馈配置 */
 export interface CutEffectProfile {
@@ -181,6 +209,8 @@ export interface FoodRecipe {
   unlockDish: number;
   /** 出现权重 */
   weight: number;
+  /** 是否为贴板连切型食材（面团切面条 / 寿司切段 / 黄瓜切片） */
+  stripConfig?: StripConfig;
   /** 是否为章鱼类（带可切断多节触手与动态眼睛） */
   isOctopus?: boolean;
   tentacleCount?: number;
@@ -367,8 +397,120 @@ export interface DishGroup {
   vipGraceTimer: number;
   /** 游走河豚是否主动贴近食材 */
   hazardStalk: boolean;
+  /** 是否为贴板连切型订单（面团/寿司卷/黄瓜） */
+  isStrip?: boolean;
+  /** 是否为独占砧板 C 位的限时特供连切挑战（如手打乌冬面） */
+  isSpecialOrder?: boolean;
   inkTimer: number;
   pieceCount: number;
+}
+
+/** 切出的单根 Q 弹软体乌冬面条节点（相对 strip 中心的世界偏移） */
+export interface NoodleNode {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+}
+
+/** 从手打面皮上切下的一根柔软弹性粗乌冬面 */
+export interface NoodleStrand {
+  id: number;
+  nodes: NoodleNode[];
+  /** 目标整齐排列的 X 坐标（世界系） */
+  targetX: number;
+  baseY: number;
+  length: number;
+  thickness: number;
+  /** 微弯波浪相位 */
+  phase: number;
+  curlSign: 1 | -1;
+  /** 切下瞬间弹跳高度 */
+  z: number;
+  vz: number;
+  /** 上菜飞盘插值 */
+  serveStartX: number;
+  serveStartY: number;
+}
+
+/** 从寿司卷 / 小黄瓜上切下的一片微微侧倒圆段（多米诺骨牌斜叠排开！） */
+export interface CutDiscPiece {
+  id: number;
+  kind: 'sushi' | 'cucumber';
+  x: number;
+  y: number;
+  targetX: number;
+  targetY: number;
+  z: number;
+  vz: number;
+  rx: number;
+  ry: number;
+  thick: number;
+  /** 微侧翻露大剖面的倾角进度 0..1 */
+  tilt: number;
+  rot: number;
+  squash: number;
+  squashVel: number;
+  seedOffset: number;
+  serveStartX: number;
+  serveStartY: number;
+}
+
+/** 贴板连切型食材实体（支持快速连点剁切 + 来回滑切双操作，切完整齐排开不散飞！） */
+export interface PrepStrip {
+  id: number;
+  groupId: number;
+  recipeId: FoodId;
+  kind: StripKind;
+  x: number;
+  y: number;
+  z: number;
+  vz: number;
+  angle: number;
+  /** 展开后总宽/总高 */
+  fullWidth: number;
+  fullHeight: number;
+  thickness: number;
+  /** 拍扁阶段（乌冬面团先拍 2 下压扁成面皮） */
+  patNeeded: number;
+  patDone: number;
+  /** 0 = 圆鼓胖面团，1 = 展开宽阔手打面皮（弹簧驱动！） */
+  flatten: number;
+  flattenVel: number;
+  /** 规定切割刀数与当前已切刀数 */
+  totalCuts: number;
+  cutsDone: number;
+  /** 剩余未切主体左缘推进比例 0..1 */
+  cutRatio: number;
+  cutRatioVisual: number;
+  /** Q 弹挤压与颤动弹簧 */
+  squash: number;
+  squashVel: number;
+  wobbleX: number;
+  wobbleVx: number;
+  wobbleY: number;
+  wobbleVy: number;
+  flash: number;
+  /** 最近一次落刀的高光闪痕残留 0..1 */
+  cutFlash: number;
+  lastCutWorldX: number;
+  cutCooldown: number;
+  breathPhase: number;
+  isVip: boolean;
+  isSpecialOrder: boolean;
+  /** 切下的 Q 弹粗乌冬面条列表 */
+  noodles: NoodleStrand[];
+  /** 切下的寿司段 / 黄瓜圆片列表 */
+  slices: CutDiscPiece[];
+  /** 上菜/退场状态 */
+  serving: boolean;
+  serveT: number;
+  serveStartX: number;
+  serveStartY: number;
+  serveTargetX: number;
+  serveTargetY: number;
+  removing: boolean;
+  alpha: number;
 }
 
 /** 助手推木盘递菜动画 */
@@ -510,5 +652,8 @@ export interface HudSnapshot {
     ratio: number;
     cutsLeft: number;
     timeLeft: number;
+    icon?: string;
+    accent?: 'boss' | 'noodle';
+    actionHint?: string;
   } | null;
 }

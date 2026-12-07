@@ -287,6 +287,37 @@ export class SoundEngine {
       pop.stop(now + 0.08);
     }
 
+    if (material === 'dough') {
+      // 手打乌冬面皮专属：软糯沉稳的木案板「噗-哒」轻闷切面声 + 细微手粉沙沙声
+      const thud = ctx.createOscillator();
+      thud.type = 'sine';
+      thud.frequency.setValueAtTime(175 * pitchJitter, now);
+      thud.frequency.exponentialRampToValueAtTime(72 * pitchJitter, now + 0.052);
+      const tg = ctx.createGain();
+      tg.gain.setValueAtTime(0.0001, now);
+      tg.gain.linearRampToValueAtTime(0.24, now + 0.004);
+      tg.gain.exponentialRampToValueAtTime(0.0001, now + 0.068);
+      thud.connect(tg);
+      tg.connect(this.sfxBus);
+      thud.start(now);
+      thud.stop(now + 0.075);
+
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(2200 * pitchJitter, now);
+      bp.Q.value = 1.1;
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(0.09, now);
+      ng.gain.exponentialRampToValueAtTime(0.0001, now + 0.055);
+      src.connect(bp);
+      bp.connect(ng);
+      ng.connect(this.sfxBus);
+      src.start(now);
+      src.stop(now + 0.06);
+    }
+
     if (material === 'crisp') {
       // 西瓜/虎虾清脆「咔嚓」双重瞬态
       for (let k = 0; k < 2; k++) {
@@ -334,6 +365,46 @@ export class SoundEngine {
         over.start(now + 0.035);
         over.stop(now + 0.32);
       }
+    }
+  }
+
+  /**
+   * 拍扁手打乌冬面团的软萌「噗叽！」压面音效
+   */
+  public playDoughPat(stepIndex: number): void {
+    if (!this.sfxEnabled || !this.ctx || !this.sfxBus) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    const base = stepIndex >= 2 ? 175 : 138;
+    osc.frequency.setValueAtTime(base * 1.18, now);
+    osc.frequency.exponentialRampToValueAtTime(base * 0.56, now + 0.085);
+    osc.frequency.exponentialRampToValueAtTime(base * 0.92, now + 0.14);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(0.28, now + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.16);
+    osc.connect(g);
+    g.connect(this.sfxBus);
+    osc.start(now);
+    osc.stop(now + 0.17);
+
+    if (this.noiseBuffer) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(1400, now);
+      lp.frequency.exponentialRampToValueAtTime(420, now + 0.09);
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(0.18, now);
+      ng.gain.exponentialRampToValueAtTime(0.0001, now + 0.1);
+      src.connect(lp);
+      lp.connect(ng);
+      ng.connect(this.sfxBus);
+      src.start(now);
+      src.stop(now + 0.11);
     }
   }
 
