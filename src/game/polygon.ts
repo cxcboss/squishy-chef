@@ -20,6 +20,22 @@ export function createOvalPolygon(rx: number, ry: number, segments = 24): PolyVe
 }
 
 /**
+ * 生成真实可爱的鸡蛋形凸多边形（一端圆润饱满、一端优雅微收尖，用于爆浆溏心蛋）
+ */
+export function createEggPolygon(rx: number, ry: number, segments = 28): PolyVertex[] {
+  const pts: PolyVertex[] = [];
+  for (let i = 0; i < segments; i++) {
+    const a = (i / segments) * TAU;
+    const ca = Math.cos(a);
+    const sa = Math.sin(a);
+    // 严格保持正曲率凸性：右端微收窄，左端圆鼓饱满
+    const eggTaper = 1 - 0.16 * ca;
+    pts.push(makeVertex(ca * rx, sa * ry * eggTaper, false));
+  }
+  return pts;
+}
+
+/**
  * 生成圆角矩形凸多边形（用于豆腐、三文鱼、玉子烧）
  */
 export function createRoundedRectPolygon(

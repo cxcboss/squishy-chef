@@ -494,110 +494,171 @@ export class GameRenderer {
     ctx.save();
     ctx.globalAlpha = p.alpha;
 
-    // 浓稠液洼微弱立体边缘影
-    traceBlob(1.03, 1.2, 2.2);
+    // 极轻柔湿润渗出外晕（让蛋液/焦糖/西瓜汁像真的流淌在桧木板上，而不是硬边贴纸！）
+    traceBlob(1.07, 0.8, 1.8);
+    ctx.fillStyle = p.edgeColor;
+    ctx.globalAlpha = p.alpha * 0.34;
+    ctx.fill();
+
+    // 浓稠液洼立体边缘厚度暗影
+    ctx.globalAlpha = p.alpha * 0.78;
+    traceBlob(1.02, 1.0, 2.0);
     ctx.fillStyle = p.edgeColor;
     ctx.fill();
 
-    // 液洼主体
+    // 液洼主体（柔润体积感）
+    ctx.globalAlpha = p.alpha * 0.94;
     traceBlob(1.0);
     ctx.fillStyle = p.color;
     ctx.fill();
 
-    // 浓稠中心略亮渐变
+    // 内层浓稠亮芯
     traceBlob(0.76, -r * 0.08, -r * 0.08);
     ctx.fillStyle = p.highlight;
-    ctx.globalAlpha = p.alpha * 0.32;
+    ctx.globalAlpha = p.alpha * 0.42;
     ctx.fill();
 
-    // 油润镜面反光点（一眼看出是流动的溏心蛋黄/焦糖！）
-    ctx.globalAlpha = p.alpha * 0.72;
+    // 二次浅金柔心
+    traceBlob(0.46, -r * 0.14, -r * 0.14);
+    ctx.fillStyle = '#fff9df';
+    ctx.globalAlpha = p.alpha * 0.22;
+    ctx.fill();
+
+    // 油润镜面反光弧（双高光豆，一眼看出是流动的溏心蛋黄/焦糖！）
+    ctx.globalAlpha = p.alpha * 0.78;
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
-    ctx.ellipse(p.x - r * 0.28, p.y - r * 0.24, Math.max(3, r * 0.22), Math.max(1.6, r * 0.09), -0.48, 0, TAU);
+    ctx.ellipse(p.x - r * 0.28, p.y - r * 0.24, Math.max(3, r * 0.23), Math.max(1.5, r * 0.085), -0.46, 0, TAU);
     ctx.fill();
     ctx.beginPath();
-    ctx.arc(p.x - r * 0.05, p.y - r * 0.34, Math.max(1.5, r * 0.055), 0, TAU);
+    ctx.arc(p.x - r * 0.04, p.y - r * 0.34, Math.max(1.4, r * 0.052), 0, TAU);
+    ctx.fill();
+    ctx.globalAlpha = p.alpha * 0.36;
+    ctx.beginPath();
+    ctx.ellipse(p.x + r * 0.24, p.y + r * 0.26, Math.max(2, r * 0.14), Math.max(1.1, r * 0.05), -0.35, 0, TAU);
     ctx.fill();
 
     ctx.restore();
   }
 
   /**
-   * 切开芝士烤年糕时，在两半切口之间实时拉长、变细并“啪”地绷断的弹性芝士丝！
+   * 切开芝士烤年糕时，在两半切口之间实时拉长、两端喇叭黏连、中间拉细如丝并“啪”地绷断的弹性芝士丝！
    */
   private drawCheeseStrand(ctx: CanvasRenderingContext2D, s: CheeseStrand): void {
     const ax = s.lastAx;
     const ay = s.lastAy;
     const bx = s.lastBx;
     const by = s.lastBy;
-    const d = Math.hypot(bx - ax, by - ay);
+    const dx = bx - ax;
+    const dy = by - ay;
+    const d = Math.hypot(dx, dy);
     if (d < 2) return;
+
+    const nx = -dy / d;
+    const ny = dx / d;
 
     ctx.save();
     ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
 
     if (!s.snapped) {
       const stretch = clamp(d / s.maxLen, 0, 1);
-      const midWidth = Math.max(1.1, s.baseWidth * (1 - stretch * 0.78));
+      // 端头饱满融化喇叭宽 + 中段优雅收细如发丝！
+      const endHalf = Math.max(1.6, s.baseWidth * (0.72 - stretch * 0.24));
+      const midHalf = Math.max(0.42, s.baseWidth * 0.32 * Math.pow(1 - stretch * 0.84, 1.3));
       const mx = (ax + bx) * 0.5;
-      const my = (ay + by) * 0.5 + s.sag * (0.4 + stretch * 0.8);
+      const my = (ay + by) * 0.5 + s.sag * (0.35 + stretch * 0.92);
 
-      // 投影
-      ctx.strokeStyle = 'rgba(84, 52, 18, 0.16)';
-      ctx.lineWidth = midWidth + 1.2;
-      ctx.beginPath();
-      ctx.moveTo(ax, ay + 4);
-      ctx.quadraticCurveTo(mx, my + 5, bx, by + 4);
-      ctx.stroke();
-
-      // 两端粗、中间拉细的真实粘弹芝士丝轮廓
-      const drawHalfTaper = (sx: number, sy: number) => {
-        ctx.strokeStyle = '#ebd08a';
-        ctx.lineWidth = s.baseWidth * 0.72;
+      // 构造闭合的“两端粗喇叭 → 中间极细丝”粘弹带轮廓
+      const traceMeniscus = (ox = 0, oy = 0, pad = 0) => {
+        const eh = endHalf + pad;
+        const mh = midHalf + pad * 0.55;
         ctx.beginPath();
-        ctx.moveTo(sx, sy);
-        ctx.lineTo(sx + (mx - sx) * 0.26, sy + (my - sy) * 0.26);
-        ctx.stroke();
+        ctx.moveTo(ax + nx * eh + ox, ay + ny * eh + oy);
+        ctx.bezierCurveTo(
+          ax + (mx - ax) * 0.34 + nx * mh + ox,
+          ay + (my - ay) * 0.34 + ny * mh + oy,
+          bx + (mx - bx) * 0.34 + nx * mh + ox,
+          by + (my - by) * 0.34 + ny * mh + oy,
+          bx + nx * eh + ox,
+          by + ny * eh + oy
+        );
+        ctx.lineTo(bx - nx * eh + ox, by - ny * eh + oy);
+        ctx.bezierCurveTo(
+          bx + (mx - bx) * 0.34 - nx * mh + ox,
+          by + (my - by) * 0.34 - ny * mh + oy,
+          ax + (mx - ax) * 0.34 - nx * mh + ox,
+          ay + (my - ay) * 0.34 - ny * mh + oy,
+          ax - nx * eh + ox,
+          ay - ny * eh + oy
+        );
+        ctx.closePath();
       };
-      drawHalfTaper(ax, ay);
-      drawHalfTaper(bx, by);
 
-      ctx.strokeStyle = '#e5c678';
-      ctx.lineWidth = midWidth + 1.4;
-      ctx.beginPath();
-      ctx.moveTo(ax, ay);
-      ctx.quadraticCurveTo(mx, my, bx, by);
-      ctx.stroke();
+      // 柔和贴板投影
+      traceMeniscus(0.8, 3.6 + stretch * 1.4, 0.35);
+      ctx.fillStyle = `rgba(92, 56, 18, ${(0.15 * (1 - stretch * 0.4)).toFixed(3)})`;
+      ctx.fill();
 
-      ctx.strokeStyle = s.color;
-      ctx.lineWidth = midWidth;
-      ctx.beginPath();
-      ctx.moveTo(ax, ay);
-      ctx.quadraticCurveTo(mx, my, bx, by);
-      ctx.stroke();
+      // 暖金奶酪微厚暗边
+      traceMeniscus(0, 0.4, 0.55);
+      ctx.fillStyle = '#e5be63';
+      ctx.fill();
 
-      // 亮白油润高光丝
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
-      ctx.lineWidth = Math.max(0.7, midWidth * 0.34);
+      // 丝滑奶黄芝士主体（两端偏金、中段拉薄透亮乳白！）
+      const cg = ctx.createLinearGradient(ax, ay, bx, by);
+      cg.addColorStop(0, '#ffe38c');
+      cg.addColorStop(0.28, s.color);
+      cg.addColorStop(0.5, '#fffdf0');
+      cg.addColorStop(0.72, s.color);
+      cg.addColorStop(1, '#ffe38c');
+      traceMeniscus(0, 0, 0);
+      ctx.fillStyle = cg;
+      ctx.fill();
+
+      // 端头微小融化圆珠丝根
+      ctx.fillStyle = '#ffe9a6';
       ctx.beginPath();
-      ctx.moveTo(ax, ay - 0.8);
-      ctx.quadraticCurveTo(mx, my - 0.8, bx, by - 0.8);
+      ctx.arc(ax, ay, endHalf * 0.92, 0, TAU);
+      ctx.arc(bx, by, endHalf * 0.92, 0, TAU);
+      ctx.fill();
+
+      // 油润珍珠白高光细丝
+      ctx.strokeStyle = `rgba(255, 255, 255, ${(0.76 - stretch * 0.2).toFixed(2)})`;
+      ctx.lineWidth = Math.max(0.55, midHalf * 0.72);
+      ctx.beginPath();
+      ctx.moveTo(ax, ay - 0.7);
+      ctx.quadraticCurveTo(mx, my - 0.7, bx, by - 0.7);
       ctx.stroke();
     } else {
-      // 绷断瞬间两头迅速弹回！
+      // 绷断瞬间两头迅速回弹并凝成可爱奶酪小滴珠！
       const remain = Math.max(0, 1 - s.snapT);
       const mx = (ax + bx) * 0.5;
-      const my = (ay + by) * 0.5 + s.sag * 0.8;
+      const my = (ay + by) * 0.5 + s.sag * 0.85;
+      const tipAx = ax + (mx - ax) * remain * 0.52;
+      const tipAy = ay + (my - ay) * remain * 0.52;
+      const tipBx = bx + (mx - bx) * remain * 0.52;
+      const tipBy = by + (my - by) * remain * 0.52;
       ctx.globalAlpha = remain;
-      ctx.strokeStyle = s.color;
-      ctx.lineWidth = Math.max(1.2, s.baseWidth * 0.55 * remain);
+      ctx.strokeStyle = '#e5be63';
+      ctx.lineWidth = Math.max(1.2, s.baseWidth * 0.52 * remain + 0.8);
       ctx.beginPath();
       ctx.moveTo(ax, ay);
-      ctx.lineTo(ax + (mx - ax) * remain * 0.55, ay + (my - ay) * remain * 0.55);
+      ctx.lineTo(tipAx, tipAy);
       ctx.moveTo(bx, by);
-      ctx.lineTo(bx + (mx - bx) * remain * 0.55, by + (my - by) * remain * 0.55);
+      ctx.lineTo(tipBx, tipBy);
       ctx.stroke();
+
+      ctx.strokeStyle = s.color;
+      ctx.lineWidth = Math.max(0.9, s.baseWidth * 0.44 * remain);
+      ctx.stroke();
+
+      ctx.fillStyle = '#fff9df';
+      const dropR = Math.max(1.1, s.baseWidth * 0.28 * remain);
+      ctx.beginPath();
+      ctx.arc(tipAx, tipAy, dropR, 0, TAU);
+      ctx.arc(tipBx, tipBy, dropR, 0, TAU);
+      ctx.fill();
     }
     ctx.restore();
   }
@@ -1532,9 +1593,9 @@ export class GameRenderer {
     if (nodes.length < 2 || t.alpha <= 0.01) return;
 
     const liftY = -t.z * 0.72;
-    const shadowOffX = 4 + t.z * 0.22;
-    const shadowOffY = 9 + t.z * 0.34;
-    const thick = 6.5;
+    const shadowOffX = 3 + t.z * 0.2;
+    const shadowOffY = 5.5 + t.z * 0.32;
+    const thick = 3.4;
 
     ctx.save();
     ctx.globalAlpha = t.alpha;
@@ -1551,17 +1612,21 @@ export class GameRenderer {
       ctx.stroke();
     }
 
+    // 用二次贝塞尔中点插值构造丝滑连续渐变肉管，长触角零折角！
     const strokeTapered = (ox: number, oy: number, color: string, radiusScale = 1) => {
       ctx.strokeStyle = color;
       for (let i = 0; i < nodes.length - 1; i++) {
         const a = nodes[i];
         const b = nodes[i + 1];
-        // 附着根部额外加粗形成肉感裙边融合！
-        const rootFlare = !t.detached && i === 0 ? 1.32 : 1;
-        ctx.lineWidth = (a.radius + b.radius) * radiusScale * rootFlare;
+        const rootFlare = !t.detached && i === 0 ? 1.28 : !t.detached && i === 1 ? 1.1 : 1;
+        ctx.lineWidth = Math.max(1.2, (a.radius + b.radius) * radiusScale * rootFlare);
+        const startX = i === 0 ? a.x : (nodes[i - 1].x + a.x) * 0.5;
+        const startY = i === 0 ? a.y : (nodes[i - 1].y + a.y) * 0.5;
+        const endX = i === nodes.length - 2 ? b.x : (a.x + b.x) * 0.5;
+        const endY = i === nodes.length - 2 ? b.y : (a.y + b.y) * 0.5;
         ctx.beginPath();
-        ctx.moveTo(a.x + ox, a.y + oy);
-        ctx.lineTo(b.x + ox, b.y + oy);
+        ctx.moveTo(startX + ox, startY + oy);
+        ctx.quadraticCurveTo(a.x + ox, a.y + oy, endX + ox, endY + oy);
         ctx.stroke();
       }
     };
@@ -1592,66 +1657,75 @@ export class GameRenderer {
     // 5. 柔和顶面浅色体积光带
     strokeTapered(-1.2, liftY - 1.6, t.colorLight, 0.56);
 
-    // 6. 双排立体可爱小吸盘（主侧大排 + 辅侧小排）
+    // 6. 精致双排立体小吸盘（主排外凸小圆杯 + 辅排错位微吸盘，越靠近卷须尖端越小巧！）
     for (let i = 1; i < nodes.length - 1; i++) {
       const prev = nodes[i - 1];
       const cur = nodes[i];
-      const dx = cur.x - prev.x;
-      const dy = cur.y - prev.y;
+      const next = nodes[i + 1];
+      const dx = next.x - prev.x;
+      const dy = next.y - prev.y;
       const len = Math.hypot(dx, dy) || 1;
       const side = t.id % 2 === 0 ? 1 : -1;
       const nx = (-dy / len) * side;
       const ny = (dx / len) * side;
-      const sr = Math.max(2.0, cur.radius * 0.37);
+      const sr = Math.max(1.55, cur.radius * 0.39);
 
-      // 主排吸盘
-      const sx1 = cur.x + nx * cur.radius * 0.66;
-      const sy1 = cur.y + liftY + ny * cur.radius * 0.66 + 1.6;
-      ctx.fillStyle = '#ffe2df';
+      // 主排吸盘（带淡暗底座 + 奶白外环 + 柔粉凹窝）
+      const sx1 = cur.x + nx * cur.radius * 0.72;
+      const sy1 = cur.y + liftY + ny * cur.radius * 0.72 + 1.1;
+      ctx.fillStyle = 'rgba(182, 58, 66, 0.28)';
+      ctx.beginPath();
+      ctx.arc(sx1 + 0.4, sy1 + 0.7, sr * 1.06, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = '#fff0ee';
       ctx.beginPath();
       ctx.arc(sx1, sy1, sr, 0, TAU);
       ctx.fill();
-      ctx.fillStyle = '#e88b8b';
+      ctx.fillStyle = '#eb8d91';
       ctx.beginPath();
-      ctx.arc(sx1, sy1, sr * 0.45, 0, TAU);
+      ctx.arc(sx1, sy1, sr * 0.46, 0, TAU);
       ctx.fill();
 
-      // 辅排微吸盘（每隔一节错位点缀，立刻像真粘土模型！）
-      if (i % 2 === 1 && sr > 2.4) {
-        const sx2 = cur.x - nx * cur.radius * 0.55;
-        const sy2 = cur.y + liftY - ny * cur.radius * 0.55 + 2.2;
-        ctx.fillStyle = 'rgba(255, 224, 220, 0.85)';
+      // 辅排微吸盘（错位点缀，增强 Q 萌粘土感）
+      if (i % 2 === 1 && sr > 2.0) {
+        const sx2 = cur.x - nx * cur.radius * 0.58;
+        const sy2 = cur.y + liftY - ny * cur.radius * 0.58 + 1.5;
+        ctx.fillStyle = 'rgba(255, 236, 234, 0.88)';
         ctx.beginPath();
-        ctx.arc(sx2, sy2, sr * 0.68, 0, TAU);
+        ctx.arc(sx2, sy2, sr * 0.64, 0, TAU);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(232, 134, 138, 0.7)';
+        ctx.beginPath();
+        ctx.arc(sx2, sy2, sr * 0.28, 0, TAU);
         ctx.fill();
       }
     }
 
-    // 7. 顶部水润细高光丝
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.48)';
-    for (let i = 0; i < nodes.length - 1; i++) {
-      const a = nodes[i];
-      const b = nodes[i + 1];
-      ctx.lineWidth = Math.max(1.2, (a.radius + b.radius) * 0.19);
-      ctx.beginPath();
-      ctx.moveTo(a.x - a.radius * 0.24, a.y + liftY - a.radius * 0.34);
-      ctx.lineTo(b.x - b.radius * 0.24, b.y + liftY - b.radius * 0.34);
-      ctx.stroke();
-    }
+    // 7. 顶部湿润丝滑高光丝
+    strokeTapered(-1.6, liftY - 2.3, 'rgba(255, 255, 255, 0.46)', 0.17);
 
-    // 8. 切断口雪白 Q 弹圆切面
+    // 8. 切断口雪白 Q 弹圆切面（珊瑚粉皮 + 奶白肉芯 + 柔粉中心 + 湿润小反光）
     const drawCutCap = (node: { x: number; y: number; radius: number }) => {
+      const r = Math.max(2.6, node.radius);
       ctx.fillStyle = t.colorDark;
       ctx.beginPath();
-      ctx.arc(node.x, node.y + liftY + 1, node.radius * 0.98, 0, TAU);
+      ctx.arc(node.x, node.y + liftY + 0.8, r * 1.02, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = t.color;
+      ctx.beginPath();
+      ctx.arc(node.x, node.y + liftY, r * 0.96, 0, TAU);
       ctx.fill();
       ctx.fillStyle = t.innerColor;
       ctx.beginPath();
-      ctx.arc(node.x, node.y + liftY, node.radius * 0.8, 0, TAU);
+      ctx.arc(node.x, node.y + liftY, r * 0.76, 0, TAU);
       ctx.fill();
-      ctx.fillStyle = 'rgba(255, 192, 192, 0.62)';
+      ctx.fillStyle = 'rgba(255, 186, 188, 0.55)';
       ctx.beginPath();
-      ctx.arc(node.x, node.y + liftY, node.radius * 0.34, 0, TAU);
+      ctx.arc(node.x, node.y + liftY, r * 0.3, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.82)';
+      ctx.beginPath();
+      ctx.arc(node.x - r * 0.28, node.y + liftY - r * 0.26, Math.max(0.8, r * 0.16), 0, TAU);
       ctx.fill();
     };
     if (t.cutStart) drawCutCap(nodes[0]);
@@ -1675,21 +1749,34 @@ export class GameRenderer {
     const scaleBoost = piece.serving ? 1 - piece.serveT * 0.56 : 1 + piece.z * 0.0014;
     const shadowAlphaScale = clamp(1 - piece.z / 300, 0.26, 1);
 
-    // 切后微侧翻展面：大幅拉高切口可见剖面（例如雪媚娘从 18px 优雅翻开到 33px，露出整颗大草莓！）
-    const extraRevealThick = piece.hasBeenCut ? piece.tipReveal * (recipe.id === 'daifuku' ? 16 : 11) : 0;
-    const thick = piece.thickness + extraRevealThick;
-    const topTaper = piece.hasBeenCut ? 1 : recipe.topTaper;
+    // 轻盈真实 75° 俯视厚度：外皮侧壁永远保持纤薄，球体切开后再微收薄消除左右露角！
+    const isSeamlessSphere = !piece.hasBeenCut && Boolean(recipe.isDomeCap);
+    const outerThick =
+      piece.hasBeenCut && recipe.isDomeCap ? piece.thickness * 0.62 : piece.thickness;
+    const cutArchBoost = piece.hasBeenCut
+      ? piece.tipReveal *
+        (recipe.id === 'daifuku'
+          ? 16.5
+          : recipe.id === 'onsen_egg'
+            ? 14.5
+            : recipe.id === 'cheese_mochi' || recipe.id === 'tamago'
+              ? 8.5
+              : recipe.id === 'salmon' || recipe.id === 'matcha_pudding'
+                ? 6.5
+                : 5.0)
+      : 0;
+    const topTaper = piece.hasBeenCut ? 1 : isSeamlessSphere ? 1 : recipe.topTaper;
     const fluted = !piece.hasBeenCut && recipe.shape === 'fluted' ? 8 : 0;
 
-    // 「底稳顶晃」剪切偏移（顶面随惯性大幅甩动，底面稳贴砧板！）
+    // 「底稳顶晃」剪切偏移（顶面随惯性甩动，底面稳贴砧板！）
     const lagX = piece.topLagX;
     const lagY = piece.topLagY;
 
     // 鲜甜大虎虾专用 C 字弯弧高精路径绘制！
     if (recipe.id === 'shrimp') {
-      this.drawCurvedShrimpPiece(ctx, piece, pts, verts, liftY, scaleBoost, thick, lagX, lagY);
+      this.drawCurvedShrimpPiece(ctx, piece, pts, verts, liftY, scaleBoost, outerThick, lagX, lagY);
       if (piece.iceHp > 0) {
-        this.drawIceShellOverlay(ctx, piece, liftY, scaleBoost, lagX, lagY, recipe.rx * 0.96, recipe.ry * 0.88);
+        this.drawIceShellOverlay(ctx, piece, liftY, scaleBoost, lagX, lagY, recipe.rx * 0.94, recipe.ry * 0.84);
       }
       return;
     }
@@ -1697,19 +1784,19 @@ export class GameRenderer {
     ctx.save();
     ctx.globalAlpha = piece.alpha * (pal.translucent ?? 1);
 
-    // ① 柔和双层接触投影（内紧深 AO + 外散柔影）
-    const shOffX = 4 + piece.z * 0.22;
-    const shOffY = piece.thickness + 6 + piece.z * 0.36;
+    // ① 轻柔双层接触投影（贴合轻薄厚度，不显漂浮笨重）
+    const shOffX = 3.2 + piece.z * 0.2;
+    const shOffY = (isSeamlessSphere ? outerThick * 0.72 : outerThick) + 4.5 + piece.z * 0.34;
     ctx.save();
     ctx.translate(piece.x + shOffX, piece.y + shOffY);
     ctx.rotate(piece.angle);
     ctx.scale(scaleBoost * (1 + piece.z * 0.0008), scaleBoost * (1 + piece.z * 0.0008));
-    traceSoftPolygonPath(ctx, pts, verts, 0, 0, fluted ? 1.04 : 1.02, fluted);
-    ctx.fillStyle = `rgba(50, 26, 10, ${(recipe.finish === 'crystal' ? 0.14 : 0.24) * shadowAlphaScale})`;
+    traceSoftPolygonPath(ctx, pts, verts, 0, 0, fluted ? 1.04 : 1.01, fluted);
+    ctx.fillStyle = `rgba(52, 28, 12, ${(recipe.finish === 'crystal' ? 0.12 : 0.21) * shadowAlphaScale})`;
     ctx.fill();
     if (piece.z < 12) {
-      traceSoftPolygonPath(ctx, pts, verts, -2, -3, 0.98, fluted);
-      ctx.fillStyle = `rgba(38, 18, 6, ${(recipe.finish === 'crystal' ? 0.08 : 0.16) * shadowAlphaScale})`;
+      traceSoftPolygonPath(ctx, pts, verts, -1.6, -2.4, 0.97, fluted);
+      ctx.fillStyle = `rgba(38, 18, 6, ${(recipe.finish === 'crystal' ? 0.07 : 0.14) * shadowAlphaScale})`;
       ctx.fill();
     }
     ctx.restore();
@@ -1734,42 +1821,32 @@ export class GameRenderer {
       };
     }
 
-    // ② 立体侧壁（10 层平滑 RGB 球面穹顶 / 波浪圆台 / 丝滑渐变厚壁 —— 零阶梯零斑马纹！）
-    if (!piece.hasBeenCut && recipe.isDomeCap) {
-      // 草莓雪媚娘底部重力压扁软糯裙边
-      if (recipe.id === 'daifuku') {
-        traceSoftPolygonPath(ctx, rotPts, verts, 0, thick + 1.5, 1.04, 0);
-        ctx.fillStyle = pal.side;
-        ctx.fill();
-      }
-      // 10 层平滑 RGB 插值一体化球面穹顶（彻底消除阶梯色环！）
-      const layers = 10;
-      const botCol = state.feverActive && recipe.isHazard ? '#b06500' : pal.side;
-      const midCol = state.feverActive && recipe.isHazard ? '#e0910f' : pal.sideLight ?? pal.outerDark;
-      const topCol = state.feverActive && recipe.isHazard ? '#ffbe2e' : pal.outer;
+    // 预收集正向切口信息（用于切开后的柔美圆拱穹顶剖面）
+    const cutRuns = piece.hasBeenCut ? this.collectCutEdgeRuns(rotPts, verts) : [];
+    const rotTexX = piece.texOriginX * cosA - piece.texOriginY * sinA;
+    const rotTexY = piece.texOriginX * sinA + piece.texOriginY * cosA;
 
-      for (let l = 0; l < layers; l++) {
-        const t = l / layers;
-        const ly = thick * (1 - t) + lagY * t;
-        const lx = lagX * t;
-        // 真实半球弧度收窄（底部鼓圆，顶部无缝衔接顶面）
-        const s = 1 - (1 - topTaper) * Math.pow(t, 1.45);
-        traceSoftPolygonPath(ctx, rotPts, verts, lx, ly, s, 0);
-        if (recipe.finish === 'crystal') {
-          ctx.fillStyle = `rgba(${Math.round(168 + t * 55)}, ${Math.round(212 + t * 34)}, ${Math.round(234 + t * 20)}, ${(0.22 + (1 - t) * 0.16).toFixed(3)})`;
-        } else {
-          ctx.fillStyle =
-            t < 0.5 ? lerpHex(botCol, midCol, t * 2) : lerpHex(midCol, topCol, (t - 0.5) * 2);
-        }
+    // ② 立体侧壁：球体/团子无缝一体化 + 波浪布丁轻盈裙边 + 切块纤薄渐变外皮
+    if (isSeamlessSphere) {
+      // 仅画一层极薄柔和的贴板底座压扁微边（彻底消灭“厚底座 + 平顶盖子”两截硬接缝！）
+      const baseDrop = recipe.id === 'daifuku' ? 3.2 : recipe.id === 'boss_octopus' ? 3.4 : 2.6;
+      const baseScale = recipe.id === 'daifuku' ? 1.032 : 1.008;
+      if (recipe.finish === 'crystal') {
+        traceSoftPolygonPath(ctx, rotPts, verts, 0, baseDrop, 1.015, 0);
+        ctx.fillStyle = 'rgba(138, 198, 228, 0.34)';
+        ctx.fill();
+      } else {
+        traceSoftPolygonPath(ctx, rotPts, verts, 0, baseDrop, baseScale, 0);
+        ctx.fillStyle = state.feverActive && recipe.isHazard ? '#b86b00' : pal.side;
         ctx.fill();
       }
     } else if (!piece.hasBeenCut && fluted > 0) {
-      // 10 层平滑上窄下宽波浪模具布丁/果冻圆台
-      const layers = 10;
+      // 精致娇嫩的低矮 8 瓣波浪布丁/果冻裙边（厚度减半，保留立体褶皱光影！）
+      const layers = 8;
       const midCol = pal.sideLight ?? pal.outerDark;
       for (let l = 0; l < layers; l++) {
         const t = l / layers;
-        const ly = thick * (1 - t) + lagY * t;
+        const ly = outerThick * (1 - t) + lagY * t;
         const lx = lagX * t;
         const s = 1.05 - (1.05 - topTaper) * t;
         traceSoftPolygonPath(ctx, rotPts, verts, lx, ly, s, fluted);
@@ -1777,13 +1854,27 @@ export class GameRenderer {
           t < 0.5 ? lerpHex(pal.side, midCol, t * 2) : lerpHex(midCol, pal.outer, (t - 0.5) * 2);
         ctx.fill();
       }
+      // 波浪模具侧壁柔和竖向高光棱线
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+      ctx.lineWidth = 2.1;
+      ctx.lineCap = 'round';
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * TAU;
+        if (Math.sin(a) < -0.1) continue;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * recipe.rx * topTaper + lagX, Math.sin(a) * recipe.ry * topTaper + lagY);
+        ctx.lineTo(Math.cos(a) * recipe.rx * 1.04, Math.sin(a) * recipe.ry * 1.04 + outerThick);
+        ctx.stroke();
+      }
+      ctx.restore();
       // 抹茶布丁：顺着波浪圆台侧壁自然流挂的圆润焦糖泪滴
       if (recipe.id === 'matcha_pudding') {
-        this.drawPuddingSideCaramelDrips(ctx, recipe.rx, recipe.ry, thick, lagX, lagY);
+        this.drawPuddingSideCaramelDrips(ctx, recipe.rx, recipe.ry, outerThick, lagX, lagY);
       }
     } else {
-      // 已切开或平顶厚壁：使用连续左上 45° 光源渐变填充整个外皮侧壁（彻底消灭斑马竖条纹！）
-      const basePts: Vec2[] = rotPts.map((p) => ({ x: p.x, y: p.y + thick }));
+      // 已切开或平顶轻薄外皮侧壁（永远用纤薄的 outerThick，告别厚橡皮砖！）
+      const basePts: Vec2[] = rotPts.map((p) => ({ x: p.x, y: p.y + outerThick }));
       const topPts: Vec2[] = rotPts.map((p) => ({
         x: p.x * topTaper + lagX,
         y: p.y * topTaper + lagY,
@@ -1795,23 +1886,22 @@ export class GameRenderer {
         if (p.x < minX) minX = p.x;
         if (p.x > maxX) maxX = p.x;
       }
-      const wallGrad = ctx.createLinearGradient(minX, 0, maxX, thick * 0.6);
+      const wallGrad = ctx.createLinearGradient(minX, 0, maxX, outerThick * 0.7);
       if (recipe.finish === 'crystal') {
-        wallGrad.addColorStop(0, 'rgba(230, 248, 255, 0.68)');
-        wallGrad.addColorStop(0.5, 'rgba(186, 224, 244, 0.52)');
-        wallGrad.addColorStop(1, 'rgba(146, 198, 226, 0.66)');
+        wallGrad.addColorStop(0, 'rgba(226, 246, 255, 0.62)');
+        wallGrad.addColorStop(0.5, 'rgba(176, 220, 242, 0.44)');
+        wallGrad.addColorStop(1, 'rgba(136, 192, 222, 0.58)');
       } else {
         wallGrad.addColorStop(0, pal.sideLight ?? pal.outer);
-        wallGrad.addColorStop(0.38, lerpHex(pal.sideLight ?? pal.outerDark, pal.side, 0.35));
-        wallGrad.addColorStop(0.78, pal.side);
-        wallGrad.addColorStop(1, lerpHex(pal.side, '#2b160c', 0.16));
+        wallGrad.addColorStop(0.4, lerpHex(pal.sideLight ?? pal.outerDark, pal.side, 0.3));
+        wallGrad.addColorStop(0.8, pal.side);
+        wallGrad.addColorStop(1, lerpHex(pal.side, '#2b160c', 0.14));
       }
 
       traceSoftPolygonPath(ctx, basePts, verts);
       ctx.fillStyle = wallGrad;
       ctx.fill();
 
-      // 用统一路径合并所有朝下外皮侧壁，平滑无接缝！
       ctx.beginPath();
       for (let i = 0; i < n; i++) {
         if (verts[i].isCut) continue;
@@ -1828,12 +1918,29 @@ export class GameRenderer {
       }
       ctx.fillStyle = wallGrad;
       ctx.fill();
-      // 略微描边 0.8px 同色消除 WebKit/Skia 相邻四边形亚像素细缝
       ctx.strokeStyle = wallGrad;
-      ctx.lineWidth = 0.9;
+      ctx.lineWidth = 0.8;
       ctx.stroke();
 
-      // 楔形三文鱼专属：顶面白色脂肪斜纹连贯折弯延续到前侧壁
+      // 波浪模具果冻/布丁切开后也保留淡淡波浪竖棱，不显死板直墙！
+      if (recipe.shape === 'fluted') {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+        ctx.lineWidth = 1.6;
+        for (let i = 0; i < n; i += 3) {
+          if (verts[i].isCut) continue;
+          const aTop = topPts[i];
+          const bTop = topPts[(i + 1) % n];
+          if (bTop.x - aTop.x > 0.4) continue;
+          ctx.beginPath();
+          ctx.moveTo(aTop.x, aTop.y);
+          ctx.lineTo(basePts[i].x, basePts[i].y);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // 楔形三文鱼专属：柔和油花斜纹连贯折弯延续到前侧壁
       if (recipe.id === 'salmon') {
         this.drawSalmonSideMarbling(ctx, topPts, basePts, verts, piece, cosA, sinA, lagX, lagY);
       }
@@ -1841,108 +1948,97 @@ export class GameRenderer {
       if (recipe.id === 'watermelon') {
         this.drawWatermelonSideStripes(ctx, topPts, basePts, verts);
       }
-
-      // 合并连续切口边 → 渲染厚实饱满的 2.5D 大剖面（随 tipReveal 优雅微翻展露！）
-      const cutRuns = this.collectCutEdgeRuns(rotPts, verts);
-      const rotTexX = piece.texOriginX * cosA - piece.texOriginY * sinA;
-      const rotTexY = piece.texOriginX * sinA + piece.texOriginY * cosA;
-      for (const run of cutRuns) {
-        const first = run[0];
-        const last = run[run.length - 1];
-        const dx = last.x - first.x;
-        const dy = last.y - first.y;
-        const runTop = run.map((p) => ({ x: p.x * topTaper + lagX, y: p.y * topTaper + lagY }));
-        const runBot = run.map((p) => ({ x: p.x, y: p.y + thick }));
-        if (dx <= 1.2) {
-          this.drawCutWallFace(
-            ctx,
-            runTop,
-            runBot,
-            thick,
-            recipe.id,
-            recipe.rx,
-            rotTexX + lagX * 0.5,
-            rotTexY + lagY * 0.5,
-            pal
-          );
-        } else if (Math.abs(dy) > 1) {
-          ctx.strokeStyle = pal.inner;
-          ctx.lineWidth = 4;
-          ctx.lineCap = 'round';
-          ctx.beginPath();
-          ctx.moveTo(runTop[0].x, runTop[0].y);
-          for (let k = 1; k < runTop.length; k++) ctx.lineTo(runTop[k].x, runTop[k].y);
-          ctx.stroke();
-        }
-      }
     }
 
-    // ③ 顶面主体填充 + 专属材质纹理（随 topLag 摇摆，严格锁定 texOrigin！）
+    // ③ 顶面主体填充 + 专属材质纹理（球体使用无缝 3D 体积球面渐变！）
     ctx.save();
-    ctx.translate(lagX, lagY);
+    ctx.translate(isSeamlessSphere ? lagX * 0.72 : lagX, isSeamlessSphere ? lagY * 0.72 : lagY);
     ctx.rotate(piece.angle);
     traceSoftPolygonPath(ctx, pts, verts, 0, 0, topTaper, fluted);
     ctx.save();
     ctx.clip();
 
-    const tx = piece.texOriginX * topTaper;
-    const ty = piece.texOriginY * topTaper;
+    // 球体表面细节跟随 topLag 产生更强烈的 3D 球面滚转视差！
+    const parallaxX = isSeamlessSphere ? lagX * 0.55 : 0;
+    const parallaxY = isSeamlessSphere ? lagY * 0.55 : 0;
+    const tx = piece.texOriginX * topTaper + parallaxX * cosA + parallaxY * sinA;
+    const ty = piece.texOriginY * topTaper - parallaxX * sinA + parallaxY * cosA;
     const effRx = recipe.rx * topTaper;
     const effRy = recipe.ry * topTaper;
-    const gradR = Math.max(effRx, effRy) * 1.28;
+    const gradR = Math.max(effRx, effRy) * 1.24;
 
-    // 穹顶球面光照（高光偏左上 45° + 柔和暗部 + 底部木板暖光反射！）
     if (recipe.id === 'sakura_raindrop') {
+      // 极清透山泉水滴球：内透薄荷冰蓝 + 柔和折射亮环
       const cg = ctx.createRadialGradient(
-        tx - effRx * 0.25,
-        ty - effRy * 0.28,
+        tx - effRx * 0.28,
+        ty - effRy * 0.3,
         2,
         tx,
-        ty,
-        gradR
+        ty + effRy * 0.04,
+        gradR * 0.96
       );
-      cg.addColorStop(0, 'rgba(255, 255, 255, 0.72)');
-      cg.addColorStop(0.45, 'rgba(225, 247, 255, 0.34)');
-      cg.addColorStop(0.82, 'rgba(182, 224, 245, 0.56)');
-      cg.addColorStop(1, 'rgba(148, 200, 228, 0.8)');
+      cg.addColorStop(0, 'rgba(255, 255, 255, 0.76)');
+      cg.addColorStop(0.38, 'rgba(228, 249, 255, 0.22)');
+      cg.addColorStop(0.74, 'rgba(182, 228, 248, 0.44)');
+      cg.addColorStop(0.92, 'rgba(136, 198, 232, 0.74)');
+      cg.addColorStop(1, 'rgba(225, 249, 255, 0.86)');
       ctx.fillStyle = cg;
     } else if (recipe.id === 'tofu') {
-      // 嫩豆腐：微青白半透明玉质柔光
+      // 嫩豆腐：温润微青白玉质柔光
       const tg = ctx.createRadialGradient(
-        tx - effRx * 0.25,
-        ty - effRy * 0.25,
+        tx - effRx * 0.26,
+        ty - effRy * 0.26,
         4,
         tx,
         ty,
         gradR * 1.15
       );
       tg.addColorStop(0, '#ffffff');
-      tg.addColorStop(0.65, '#f6f7f1');
-      tg.addColorStop(1, '#dce0d5');
+      tg.addColorStop(0.62, '#f8f8f2');
+      tg.addColorStop(1, '#dfe3d8');
       ctx.fillStyle = tg;
-    } else {
+    } else if (isSeamlessSphere) {
+      // 无缝 3D 球面体积光照：饱满亮顶 → 柔润本色 → 圆润暗腹（零“盖子分界线”！）
       const bodyGrad = ctx.createRadialGradient(
         tx - effRx * 0.3,
-        ty - effRy * 0.34,
+        ty - effRy * 0.36,
+        gradR * 0.05,
+        tx + effRx * 0.04,
+        ty + effRy * 0.06,
+        gradR * 1.02
+      );
+      const cLight = state.feverActive && recipe.isHazard ? '#fff7bd' : pal.outerLight;
+      const cMid = state.feverActive && recipe.isHazard ? '#ffc133' : pal.outer;
+      const cDark = state.feverActive && recipe.isHazard ? '#d17b04' : pal.outerDark;
+      const cRim = state.feverActive && recipe.isHazard ? '#a65c00' : pal.side;
+      bodyGrad.addColorStop(0, cLight);
+      bodyGrad.addColorStop(0.46, cMid);
+      bodyGrad.addColorStop(0.84, cDark);
+      bodyGrad.addColorStop(1, cRim);
+      ctx.fillStyle = bodyGrad;
+    } else {
+      const bodyGrad = ctx.createRadialGradient(
+        tx - effRx * 0.28,
+        ty - effRy * 0.32,
         gradR * 0.06,
         tx,
-        ty + (recipe.isDomeCap ? effRy * 0.08 : 0),
+        ty,
         gradR
       );
       bodyGrad.addColorStop(0, state.feverActive && recipe.isHazard ? '#fff6b8' : pal.outerLight);
-      bodyGrad.addColorStop(0.55, state.feverActive && recipe.isHazard ? '#ffbe2e' : pal.outer);
+      bodyGrad.addColorStop(0.58, state.feverActive && recipe.isHazard ? '#ffbe2e' : pal.outer);
       bodyGrad.addColorStop(1, state.feverActive && recipe.isHazard ? '#c77400' : pal.outerDark);
       ctx.fillStyle = bodyGrad;
     }
-    ctx.fillRect(tx - gradR * 1.5, ty - gradR * 1.5, gradR * 3, gradR * 3);
+    ctx.fillRect(tx - gradR * 1.6, ty - gradR * 1.6, gradR * 3.2, gradR * 3.2);
 
-    // 底部木板暖光反射（改用极柔径向渐变，彻底告别硬边椭圆补丁！）
-    if (pal.bounceLight && !piece.hasBeenCut) {
+    // 底部桧木板暖光漫反射回光（让圆滚滚的球体章鱼/蛋/团子像 3D 手办一样通透！）
+    if ((pal.bounceLight || isSeamlessSphere) && !piece.hasBeenCut && recipe.finish !== 'crystal') {
       const bx = tx;
-      const by = ty + effRy * 0.88;
-      const bg = ctx.createRadialGradient(bx, by, 2, bx, by, effRx * 0.72);
-      bg.addColorStop(0, 'rgba(255, 232, 186, 0.28)');
-      bg.addColorStop(0.55, 'rgba(255, 224, 174, 0.08)');
+      const by = ty + effRy * 0.92;
+      const bg = ctx.createRadialGradient(bx, by, 2, bx, by, effRx * 0.78);
+      bg.addColorStop(0, 'rgba(255, 236, 198, 0.36)');
+      bg.addColorStop(0.5, 'rgba(255, 226, 178, 0.12)');
       bg.addColorStop(1, 'rgba(255, 224, 174, 0)');
       ctx.fillStyle = bg;
       ctx.fillRect(tx - gradR, ty - gradR, gradR * 2, gradR * 2);
@@ -1963,13 +2059,26 @@ export class GameRenderer {
       state.textures
     );
 
-    // 切口顶沿湿润高光与夹心溢色
+    // 切口顶沿柔润薄 bevel 与细腻夹心溢色（彻底告别生硬暗紫/粗橙直棍！）
     const localCutRuns = this.collectCutEdgeRuns(pts, verts);
     for (const run of localCutRuns) {
       const a = run[0];
       const b = run[run.length - 1];
-      ctx.strokeStyle = recipe.id === 'onsen_egg' ? '#ffa21a' : pal.inner;
-      ctx.lineWidth = recipe.id === 'daifuku' ? 7 : recipe.id === 'onsen_egg' ? 5.5 : 4.6;
+      const segDx = b.x - a.x;
+      const segDy = b.y - a.y;
+      const segLen = Math.hypot(segDx, segDy) || 1;
+      const ux = segDx / segLen;
+      const uy = segDy / segLen;
+
+      ctx.strokeStyle =
+        recipe.id === 'daifuku'
+          ? 'rgba(255, 246, 242, 0.92)'
+          : recipe.id === 'onsen_egg'
+            ? 'rgba(255, 248, 232, 0.92)'
+            : recipe.id === 'sakura_raindrop'
+              ? 'rgba(240, 252, 255, 0.75)'
+              : hexToRgba(pal.inner, 0.86);
+      ctx.lineWidth = recipe.id === 'daifuku' || recipe.id === 'onsen_egg' ? 4.4 : 3.4;
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
       ctx.beginPath();
@@ -1977,29 +2086,51 @@ export class GameRenderer {
       for (let k = 1; k < run.length; k++) ctx.lineTo(run[k].x * topTaper, run[k].y * topTaper);
       ctx.stroke();
 
-      if (recipe.id === 'daifuku') {
-        const segDx = b.x - a.x;
-        const segDy = b.y - a.y;
-        const segLen = Math.hypot(segDx, segDy) || 1;
-        const tProj = clamp(((tx - a.x) * segDx + (ty - a.y) * segDy) / (segLen * segLen), 0.15, 0.85);
-        const cx = a.x + segDx * tProj;
-        const cy = a.y + segDy * tProj;
-        const perpDist = Math.hypot(tx - cx, ty - cy);
-        if (perpDist < effRx * 0.56) {
-          const span = Math.sqrt(Math.max(0, (effRx * 0.44) ** 2 - perpDist ** 2));
-          const ux = segDx / segLen;
-          const uy = segDy / segLen;
-          ctx.strokeStyle = '#ff3858';
-          ctx.lineWidth = 4.8;
+      const tProj = clamp(((tx - a.x) * segDx + (ty - a.y) * segDy) / (segLen * segLen), 0.18, 0.82);
+      const cx = a.x + segDx * tProj;
+      const cy = a.y + segDy * tProj;
+      const perpDist = Math.hypot(tx - cx, ty - cy);
+
+      if (recipe.id === 'daifuku' && perpDist < effRx * 0.54) {
+        const beanSpan = Math.sqrt(Math.max(0, (effRx * 0.56) ** 2 - perpDist ** 2));
+        ctx.strokeStyle = 'rgba(112, 46, 62, 0.72)';
+        ctx.lineWidth = 3.8;
+        ctx.beginPath();
+        ctx.moveTo(cx - ux * beanSpan, cy - uy * beanSpan);
+        ctx.lineTo(cx + ux * beanSpan, cy + uy * beanSpan);
+        ctx.stroke();
+
+        const berrySpan = Math.sqrt(Math.max(0, (effRx * 0.4) ** 2 - perpDist ** 2));
+        if (berrySpan > 3) {
+          ctx.strokeStyle = '#ff4464';
+          ctx.lineWidth = 3.6;
           ctx.beginPath();
-          ctx.moveTo(cx - ux * span, cy - uy * span);
-          ctx.lineTo(cx + ux * span, cy + uy * span);
+          ctx.moveTo(cx - ux * berrySpan, cy - uy * berrySpan);
+          ctx.lineTo(cx + ux * berrySpan, cy + uy * berrySpan);
           ctx.stroke();
         }
+      } else if (recipe.id === 'onsen_egg' && perpDist < effRx * 0.48) {
+        const yolkSpan = Math.sqrt(Math.max(0, (effRx * 0.48) ** 2 - perpDist ** 2));
+        ctx.strokeStyle = 'rgba(255, 166, 26, 0.88)';
+        ctx.lineWidth = 4.0;
+        ctx.beginPath();
+        ctx.moveTo(cx - ux * yolkSpan, cy - uy * yolkSpan);
+        ctx.lineTo(cx + ux * yolkSpan, cy + uy * yolkSpan);
+        ctx.stroke();
+      } else if (recipe.id === 'tamago') {
+        // 玉子烧无论横切竖切，切沿都透出柔和金棕卷层边！
+        ctx.strokeStyle = 'rgba(186, 108, 16, 0.42)';
+        ctx.lineWidth = 2.4;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.moveTo(run[0].x, run[0].y);
+        for (let k = 1; k < run.length; k++) ctx.lineTo(run[k].x, run[k].y);
+        ctx.stroke();
+        ctx.setLineDash([]);
       }
 
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
-      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.78)';
+      ctx.lineWidth = 1.3;
       ctx.beginPath();
       ctx.moveTo(run[0].x * topTaper, run[0].y * topTaper);
       for (let k = 1; k < run.length; k++) ctx.lineTo(run[k].x * topTaper, run[k].y * topTaper);
@@ -2022,32 +2153,37 @@ export class GameRenderer {
 
     ctx.restore(); // end clip
 
-    // 柔和外缘轮廓光（穹顶食材取消硬暗折线！仅保留极柔菲涅尔亮边与微影）
+    // 柔和外缘轮廓光（无缝球体极柔菲涅尔亮边 + 极淡温润描边，像日系厚涂手绘！）
     if (recipe.finish === 'crystal') {
       traceSoftPolygonPath(ctx, pts, verts, 0, 0, topTaper, fluted);
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
-      ctx.lineWidth = 2.4;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.88)';
+      ctx.lineWidth = 2.1;
       ctx.stroke();
-    } else if (!piece.hasBeenCut && recipe.isDomeCap) {
-      // 穹顶边缘极柔和，消灭“盖子接缝”！
+      traceSoftPolygonPath(ctx, pts, verts, 0, 0, topTaper * 0.94, fluted);
+      ctx.strokeStyle = 'rgba(182, 232, 252, 0.45)';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+    } else if (isSeamlessSphere) {
       traceSoftPolygonPath(ctx, pts, verts, 0, 0, topTaper, fluted);
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
-      ctx.lineWidth = 1.8;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.24)';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      ctx.strokeStyle = hexToRgba(pal.side, 0.22);
+      ctx.lineWidth = 0.9;
       ctx.stroke();
     } else {
       traceSoftPolygonPath(ctx, pts, verts, 0, 0, topTaper, fluted);
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
-      ctx.lineWidth = 2.0;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.3)';
+      ctx.lineWidth = 1.6;
       ctx.stroke();
-      traceSoftPolygonPath(ctx, pts, verts, 0, 0, topTaper, fluted);
-      ctx.strokeStyle = hexToRgba(pal.outerDark, 0.34);
-      ctx.lineWidth = 1.1;
+      ctx.strokeStyle = hexToRgba(pal.outerDark, 0.28);
+      ctx.lineWidth = 0.9;
       ctx.stroke();
     }
 
-    // BOSS 章鱼王头顶闪亮立体小金冠！
+    // BOSS 章鱼王头顶闪亮立体宝石小金冠！
     if (recipe.isBoss && piece.isMainBody && !piece.hasBeenCut) {
-      this.drawBossCrown(ctx, tx, ty - effRy * 0.72, state.time);
+      this.drawBossCrown(ctx, tx, ty - effRy * 0.74, state.time);
     }
 
     // 河豚被 ❄️ 冰镇急冻时的淡冰霜罩
@@ -2061,6 +2197,100 @@ export class GameRenderer {
     }
 
     ctx.restore(); // end top rotate/lag
+
+    // ⑥ 全角度可见切口「柔美圆拱穹顶剖面」：
+    //    - 横切/斜切（正向朝下）：向下展开丝滑半月拱形剖面，两端自然收薄绝无纸盒直角；
+    //    - 竖切/大斜切：沿切口外法线微微外翻展开斜面并自动旋转对齐图案（竖切玉子烧也能清晰露出漩涡蛋卷纹！）
+    if (piece.hasBeenCut && cutRuns.length > 0) {
+      for (const run of cutRuns) {
+        const first = run[0];
+        const last = run[run.length - 1];
+        const dx = last.x - first.x;
+        const dy = last.y - first.y;
+        const segLen = Math.hypot(dx, dy);
+        if (segLen < 10) continue;
+
+        const isDomeFood = Boolean(recipe.isDomeCap) || recipe.shape === 'fluted' || recipe.shape === 'pillow';
+        const isVerticalCut = Math.abs(dx) < Math.abs(dy) * 0.58;
+
+        if (!isVerticalCut && dx <= 1.2) {
+          const runTop = run.map((p) => ({ x: p.x + lagX, y: p.y + lagY - 0.6 }));
+          const horizRatio = clamp(Math.abs(dx) / segLen, 0.35, 1);
+          const centerExtra = cutArchBoost * horizRatio;
+          const endDrop = isDomeFood ? Math.max(2.0, outerThick * 0.45) : outerThick;
+          const midDrop = outerThick + centerExtra;
+          const runBot = run.map((p) => {
+            const u = clamp(((p.x - first.x) * dx + (p.y - first.y) * dy) / (segLen * segLen), 0, 1);
+            const arch = isDomeFood ? Math.sin(u * Math.PI) : Math.pow(Math.sin(u * Math.PI), 0.38);
+            const drop = endDrop + (midDrop - endDrop) * arch;
+            return { x: p.x + lagX * 0.14, y: p.y + drop };
+          });
+          this.drawCutWallFace(
+            ctx,
+            runTop,
+            runBot,
+            midDrop,
+            isDomeFood,
+            recipe.id,
+            recipe.rx,
+            rotTexX + lagX * 0.5,
+            rotTexY + lagY * 0.5,
+            pal
+          );
+        } else if (isVerticalCut && piece.tipReveal > 0.12) {
+          // 竖切时两半微微朝裂开空隙外翻展面（克制轻盈 9~15px，绝不显得厚重！）
+          const midX = (first.x + last.x) * 0.5 + lagX;
+          const midY = (first.y + last.y) * 0.5 + lagY;
+          const outX = dy / segLen;
+          const outY = -dx / segLen;
+          const exX = -dx / segLen;
+          const exY = -dy / segLen;
+          const sideDepth =
+            (recipe.id === 'daifuku'
+              ? 15
+              : recipe.id === 'onsen_egg'
+                ? 14
+                : recipe.id === 'tamago' || recipe.id === 'cheese_mochi'
+                  ? 12.5
+                  : recipe.id === 'salmon' || recipe.id === 'watermelon'
+                    ? 10.5
+                    : 8.5) * clamp(piece.tipReveal + 0.35, 0.45, 1.0);
+          const endD = isDomeFood ? 1.8 : 4.2;
+          const steps = Math.max(4, run.length - 1);
+          const localTop: Vec2[] = [];
+          const localBot: Vec2[] = [];
+          for (let s = 0; s <= steps; s++) {
+            const u = s / steps;
+            const lx = (0.5 - u) * segLen; // first 在 +segLen/2，last 在 -segLen/2，与水平朝下边一致
+            const arch = isDomeFood ? Math.sin(u * Math.PI) : Math.pow(Math.sin(u * Math.PI), 0.35);
+            localTop.push({ x: lx, y: -0.6 });
+            localBot.push({ x: lx, y: endD + (sideDepth - endD) * arch });
+          }
+          const relTexX = rotTexX + lagX * 0.5 - midX;
+          const relTexY = rotTexY + lagY * 0.5 - midY;
+          const localTexX = relTexX * exX + relTexY * exY;
+          const localTexY = relTexX * outX + relTexY * outY;
+
+          ctx.save();
+          ctx.translate(midX, midY);
+          ctx.transform(exX, exY, outX, outY, 0, 0);
+          this.drawCutWallFace(
+            ctx,
+            localTop,
+            localBot,
+            sideDepth,
+            isDomeFood,
+            recipe.id,
+            recipe.rx,
+            localTexX,
+            localTexY,
+            pal
+          );
+          ctx.restore();
+        }
+      }
+    }
+
     ctx.restore(); // end piece translate
 
     // 🧊 冰冻硬壳立体冰块罩（带渐进冰裂纹 + 玻璃高光 + 敲击白闪！）
@@ -2112,9 +2342,9 @@ export class GameRenderer {
       ctx.closePath();
     };
 
-    // 冰块厚底侧
-    traceCrystal(ix, iy, 6);
-    ctx.fillStyle = 'rgba(72, 178, 224, 0.38)';
+    // 冰块轻盈底侧（贴合轻薄俯视食材）
+    traceCrystal(ix, iy, 4);
+    ctx.fillStyle = 'rgba(72, 178, 224, 0.34)';
     ctx.fill();
 
     // 冰块半透明顶体
@@ -2297,20 +2527,20 @@ export class GameRenderer {
     ctx.save();
     ctx.globalAlpha = piece.alpha;
 
-    // ① 弯曲接触投影
+    // ① 轻盈弯曲接触投影
     ctx.save();
-    ctx.translate(piece.x + 5 + piece.z * 0.22, piece.y + piece.thickness + 6 + piece.z * 0.34);
+    ctx.translate(piece.x + 3.5 + piece.z * 0.2, piece.y + piece.thickness + 4 + piece.z * 0.32);
     ctx.rotate(piece.angle);
     ctx.scale(scaleBoost, scaleBoost);
     if (hasTail) drawTail(true);
     withPieceClip(() => {
       traceShrimpBodyPath(ctx, tx, ty);
-      ctx.fillStyle = `rgba(48, 24, 10, ${(0.24 * shAlpha).toFixed(3)})`;
+      ctx.fillStyle = `rgba(48, 24, 10, ${(0.2 * shAlpha).toFixed(3)})`;
       ctx.fill();
     });
     ctx.restore();
 
-    // ② 2.5D 厚度侧壁（分层穹顶弯曲过渡）
+    // ② 纤薄圆管虾身底缘（6.5px 真实熟虎虾厚薄，彻底告别红厚橡皮！）
     ctx.save();
     ctx.translate(piece.x, piece.y + liftY);
     ctx.scale(scaleBoost, scaleBoost);
@@ -2324,13 +2554,13 @@ export class GameRenderer {
       if (l === 1 && hasTail) drawTail(false);
       withPieceClip(() => {
         traceShrimpBodyPath(ctx, tx, ty);
-        ctx.fillStyle = l === 0 ? pal.side : l === 1 ? '#c73a18' : '#e6562b';
+        ctx.fillStyle = lerpHex(pal.side, '#ef6034', t);
         ctx.fill();
       });
       ctx.restore();
     }
 
-    // ③ 顶面鲜亮弯曲虎虾 + 5 节叠压红白虾壳
+    // ③ 顶面鲜嫩圆管凤尾熟虎虾 + 6 节柔和羽化红白叠压虾甲
     ctx.save();
     ctx.translate(lagX, lagY);
     ctx.rotate(piece.angle);
@@ -2341,66 +2571,88 @@ export class GameRenderer {
       ctx.save();
       ctx.clip();
 
-      const bg = ctx.createRadialGradient(tx - 16, ty - 22, 6, tx, ty - 4, 72);
-      bg.addColorStop(0, '#ffaa82');
-      bg.addColorStop(0.5, '#ff6836');
-      bg.addColorStop(1, '#c93414');
+      // 乳白鲜嫩虾肉底色 + 虾背红橘渐变（更像真剥壳熟虎虾！）
+      const bg = ctx.createRadialGradient(tx - 6, ty + 18, 12, tx - 2, ty + 8, 66);
+      bg.addColorStop(0, '#fff7f0');
+      bg.addColorStop(0.54, '#ffd2bc');
+      bg.addColorStop(0.76, '#ff7340');
+      bg.addColorStop(1, '#cf3816');
       ctx.fillStyle = bg;
       ctx.fillRect(tx - 75, ty - 55, 150, 100);
 
-      // 沿 C 字中心圆弧排布 5 节雪白虾肉环纹 + 叠压甲壳阴影线
+      // 沿 C 字中心圆弧排布 6 节柔和红白虎纹虾环 + 细腻叠压节线
       const arcCx = tx;
       const arcCy = ty + 28;
-      const shellAngles = [-2.5, -2.08, -1.62, -1.16, -0.72];
-      for (const a of shellAngles) {
-        const px = arcCx + Math.cos(a) * 44;
-        const py = arcCy + Math.sin(a) * 44;
+      const shellAngles = [-2.68, -2.28, -1.86, -1.44, -1.04, -0.66];
+      for (let si = 0; si < shellAngles.length; si++) {
+        const a = shellAngles[si];
+        const px = arcCx + Math.cos(a) * 43;
+        const py = arcCy + Math.sin(a) * 43;
+        const scaleW = 1 - si * 0.07;
         ctx.save();
         ctx.translate(px, py);
         ctx.rotate(a + Math.PI * 0.5);
-        // 柔和雪白虾肉条
-        ctx.fillStyle = '#fff5ec';
+        const bandG = ctx.createLinearGradient(-10, -20, 8, 16);
+        bandG.addColorStop(0, '#ff4d1f');
+        bandG.addColorStop(0.55, '#ff7747');
+        bandG.addColorStop(1, 'rgba(255, 168, 128, 0.2)');
+        ctx.fillStyle = bandG;
         ctx.beginPath();
-        ctx.ellipse(0, 2, 7.2, 22, 0, 0, TAU);
+        ctx.ellipse(-3 * scaleW, -4, 6.2 * scaleW, 19, -0.1, 0, TAU);
         ctx.fill();
-        // 虾背亮橘红边
-        ctx.fillStyle = '#ff5424';
+
+        ctx.fillStyle = 'rgba(255, 248, 242, 0.72)';
         ctx.beginPath();
-        ctx.ellipse(0, -16, 10, 7, 0, 0, TAU);
+        ctx.ellipse(3.6 * scaleW, 3, 4.0 * scaleW, 14, 0, 0, TAU);
         ctx.fill();
-        // 节间叠压暗线
-        ctx.strokeStyle = 'rgba(154, 34, 10, 0.36)';
-        ctx.lineWidth = 2;
+
+        ctx.strokeStyle = 'rgba(156, 36, 12, 0.34)';
+        ctx.lineWidth = 1.4;
         ctx.beginPath();
-        ctx.moveTo(9, -22);
-        ctx.quadraticCurveTo(12, 0, 7, 22);
+        ctx.moveTo(7.5 * scaleW, -20);
+        ctx.quadraticCurveTo(10.5 * scaleW, 0, 5.5 * scaleW, 18);
         ctx.stroke();
         ctx.restore();
       }
 
-      // 虾背水润高光弧
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.58)';
-      ctx.lineWidth = 4.5;
+      // 虾背饱满圆润红橘背脊线
+      ctx.strokeStyle = 'rgba(214, 48, 14, 0.42)';
+      ctx.lineWidth = 6;
       ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.arc(tx - 2, ty + 24, 48, -2.42, -1.12);
+      ctx.arc(tx - 1, ty + 27, 57, -2.72, -0.46);
       ctx.stroke();
 
-      // 切口露出雪白弹牙虾肉横切沿！
+      // 虾背丝滑水润高光弧 + 小高光豆
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.68)';
+      ctx.lineWidth = 3.6;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(tx - 2, ty + 24, 47, -2.42, -1.16);
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.76)';
+      ctx.beginPath();
+      ctx.arc(tx + 25, ty - 14, 2.2, 0, TAU);
+      ctx.fill();
+
+      // 切口露出鲜嫩雪白弹牙虾肉横切沿（带珊瑚红薄边与微粉肌理！）
       if (piece.hasBeenCut) {
-        for (let i = 0; i < verts.length; i++) {
-          if (!verts[i].isCut) continue;
-          const a = pts[i];
-          const b = pts[(i + 1) % verts.length];
-          ctx.strokeStyle = '#fff6ef';
-          ctx.lineWidth = 10;
+        const runs = this.collectCutEdgeRuns(pts, verts);
+        for (const run of runs) {
+          ctx.strokeStyle = '#ff6a3c';
+          ctx.lineWidth = 10.5;
           ctx.lineCap = 'round';
           ctx.beginPath();
-          ctx.moveTo(a.x, a.y);
-          ctx.lineTo(b.x, b.y);
+          ctx.moveTo(run[0].x, run[0].y);
+          for (let k = 1; k < run.length; k++) ctx.lineTo(run[k].x, run[k].y);
           ctx.stroke();
-          ctx.strokeStyle = '#ffd1bd';
-          ctx.lineWidth = 3.5;
+
+          ctx.strokeStyle = '#fff8f2';
+          ctx.lineWidth = 7.2;
+          ctx.stroke();
+
+          ctx.strokeStyle = 'rgba(255, 198, 174, 0.68)';
+          ctx.lineWidth = 2.4;
           ctx.stroke();
         }
       }
@@ -2411,6 +2663,10 @@ export class GameRenderer {
       }
 
       ctx.restore();
+      traceShrimpBodyPath(ctx, tx, ty);
+      ctx.strokeStyle = 'rgba(168, 42, 16, 0.24)';
+      ctx.lineWidth = 1.0;
+      ctx.stroke();
     });
 
     ctx.restore();
@@ -2430,26 +2686,26 @@ export class GameRenderer {
     lagY: number
   ): void {
     const drips = [
-      { a: 0.35, len: 0.56, r: 5.5 },
-      { a: 0.88, len: 0.42, r: 4.8 },
-      { a: 1.48, len: 0.64, r: 6.2 },
-      { a: 2.08, len: 0.46, r: 5.0 },
-      { a: 2.62, len: 0.58, r: 5.6 },
+      { a: 0.42, len: 0.52, r: 4.4 },
+      { a: 0.96, len: 0.38, r: 3.8 },
+      { a: 1.52, len: 0.62, r: 4.8 },
+      { a: 2.12, len: 0.42, r: 4.0 },
+      { a: 2.66, len: 0.5, r: 4.2 },
     ];
     ctx.save();
-    // 顶缘一圈连续焦糖挂边
+    // 顶缘一圈紧贴布丁帽的柔和焦糖挂边
     ctx.strokeStyle = '#5e2c11';
-    ctx.lineWidth = 7;
+    ctx.lineWidth = 5.2;
     ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.ellipse(lagX, lagY + 3, rx * 0.78, ry * 0.76, 0, 0.12, Math.PI - 0.12);
+    ctx.ellipse(lagX, lagY + 1.5, rx * 0.72, ry * 0.7, 0, 0.16, Math.PI - 0.16);
     ctx.stroke();
 
     for (const d of drips) {
-      const topX = Math.cos(d.a) * rx * 0.78 + lagX;
-      const topY = Math.sin(d.a) * ry * 0.76 + lagY + 1;
+      const topX = Math.cos(d.a) * rx * 0.74 + lagX;
+      const topY = Math.sin(d.a) * ry * 0.72 + lagY + 1;
       const dropY = topY + thick * d.len;
-      const dropX = Math.cos(d.a) * rx * (0.78 + d.len * 0.16) + lagX * (1 - d.len * 0.5);
+      const dropX = Math.cos(d.a) * rx * (0.76 + d.len * 0.12) + lagX * (1 - d.len * 0.45);
 
       ctx.strokeStyle = '#5c2a0f';
       ctx.lineWidth = d.r * 1.45;
@@ -2578,17 +2834,19 @@ export class GameRenderer {
     }
 
     if (finish === 'crystal') {
-      // 樱花水信玄饼：双弯月锐利玻璃水光 + 底部二次折射亮弧
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.52)';
+      // 樱花水信玄饼：通透细月牙折射亮弧（不遮挡悬浮樱花！）+ 锐利玻璃水光豆
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.44)';
+      ctx.lineWidth = 3.2;
+      ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.ellipse(tx + rx * 0.18, ty + ry * 0.42, rx * 0.44, ry * 0.16, -0.24, 0, TAU);
+      ctx.arc(tx, ty, rx * 0.76, 0.48, 1.85);
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.86)';
+      ctx.beginPath();
+      ctx.ellipse(tx - rx * 0.34, ty - ry * 0.42, rx * 0.24, ry * 0.095, -0.58, 0, TAU);
       ctx.fill();
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
       ctx.beginPath();
-      ctx.ellipse(tx - rx * 0.3, ty - ry * 0.36, rx * 0.3, ry * 0.13, -0.52, 0, TAU);
-      ctx.fill();
-      ctx.beginPath();
-      ctx.arc(tx - rx * 0.02, ty - ry * 0.52, 3.8, 0, TAU);
+      ctx.arc(tx - rx * 0.06, ty - ry * 0.58, 3.0, 0, TAU);
       ctx.fill();
       return;
     }
@@ -2682,13 +2940,14 @@ export class GameRenderer {
   }
 
   /**
-   * 合并后的完整 2.5D 大剖面（含雪媚娘 4 层草莓夹心、溏心蛋爆浆垂滴、芝士年糕奶心、玉子烧螺旋纹！）
+   * 合并后的柔美圆拱 2.5D 大剖面（雪媚娘水滴草莓+云朵奶油、溏心蛋立体双层流心、芝士奶芯、玉子烧漩涡纹！）
    */
   private drawCutWallFace(
     ctx: CanvasRenderingContext2D,
     runTop: readonly Vec2[],
     runBot: readonly Vec2[],
     thick: number,
+    isDomeFood: boolean,
     recipeId: FoodId,
     origRx: number,
     rotTexX: number,
@@ -2706,20 +2965,32 @@ export class GameRenderer {
       ctx.beginPath();
       ctx.moveTo(runTop[0].x, runTop[0].y);
       for (let i = 1; i < runTop.length; i++) ctx.lineTo(runTop[i].x, runTop[i].y);
-      for (let i = runBot.length - 1; i >= 0; i--) ctx.lineTo(runBot[i].x, runBot[i].y);
+      const lastB = runBot[runBot.length - 1];
+      ctx.lineTo(lastB.x, lastB.y);
+      if (isDomeFood && runBot.length >= 3) {
+        // 用平滑二次贝塞尔连接底弧，呈现圆润软萌的半月拱形剖面，告别硬折角！
+        for (let i = runBot.length - 2; i >= 1; i--) {
+          const cur = runBot[i];
+          const next = runBot[i - 1];
+          ctx.quadraticCurveTo(cur.x, cur.y, (cur.x + next.x) * 0.5, (cur.y + next.y) * 0.5);
+        }
+        ctx.lineTo(runBot[0].x, runBot[0].y);
+      } else {
+        for (let i = runBot.length - 2; i >= 0; i--) ctx.lineTo(runBot[i].x, runBot[i].y);
+      }
       ctx.closePath();
     };
 
     ctx.save();
     traceWall();
-    ctx.fillStyle = pal.inner;
+    ctx.fillStyle = recipeId === 'daifuku' ? '#fff7f4' : pal.inner;
     ctx.fill();
     ctx.clip();
 
     const shade = ctx.createLinearGradient(0, minY, 0, maxY);
-    shade.addColorStop(0, 'rgba(255, 255, 255, 0.16)');
-    shade.addColorStop(0.68, 'rgba(0, 0, 0, 0.03)');
-    shade.addColorStop(1, 'rgba(40, 18, 8, 0.22)');
+    shade.addColorStop(0, 'rgba(255, 255, 255, 0.14)');
+    shade.addColorStop(0.7, 'rgba(0, 0, 0, 0.02)');
+    shade.addColorStop(1, 'rgba(48, 22, 10, 0.16)');
     ctx.fillStyle = shade;
     ctx.fill();
 
@@ -2727,24 +2998,39 @@ export class GameRenderer {
       const segDx = b.x - a.x;
       const segDy = b.y - a.y;
       const segLen = Math.hypot(segDx, segDy) || 1;
-      const tProj = clamp(((rotTexX - a.x) * segDx + (rotTexY - a.y) * segDy) / (segLen * segLen), 0, 1);
+      const tProj = clamp(((rotTexX - a.x) * segDx + (rotTexY - a.y) * segDy) / (segLen * segLen), 0.1, 0.9);
       const cx = a.x + segDx * tProj;
       const cyTop = a.y + segDy * tProj;
       const perpDist = Math.hypot(rotTexX - cx, rotTexY - cyTop);
-      return { cx, cyTop, perpDist, segLen };
+      const midIdx = Math.min(runBot.length - 1, Math.max(0, Math.round(tProj * (runBot.length - 1))));
+      const localThick = Math.max(6, runBot[midIdx].y - cyTop);
+      return { cx, cyTop, perpDist, segLen, localThick };
     };
 
     if (recipeId === 'sakura_raindrop') {
-      // 水信玄饼切口：晶莹冰蓝半透明折射玻璃面
-      const ig = ctx.createLinearGradient(0, minY, 0, maxY);
-      ig.addColorStop(0, 'rgba(248, 253, 255, 0.78)');
-      ig.addColorStop(0.55, 'rgba(202, 236, 252, 0.56)');
-      ig.addColorStop(1, 'rgba(166, 214, 238, 0.7)');
+      // 水信玄饼切口：极清透冰蓝水晶体折射面 + 淡青/樱粉虹彩斜高光！
+      const ig = ctx.createLinearGradient(a.x, minY, b.x, maxY);
+      ig.addColorStop(0, 'rgba(248, 253, 255, 0.82)');
+      ig.addColorStop(0.45, 'rgba(202, 239, 255, 0.46)');
+      ig.addColorStop(0.75, 'rgba(255, 224, 238, 0.42)');
+      ig.addColorStop(1, 'rgba(164, 216, 240, 0.68)');
       ctx.fillStyle = ig;
       traceWall();
       ctx.fill();
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.82)';
-      ctx.lineWidth = 1.6;
+
+      // 玻璃切面斜向折光条
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.46)';
+      const mx = (a.x + b.x) * 0.5;
+      ctx.beginPath();
+      ctx.moveTo(mx - 12, minY);
+      ctx.lineTo(mx - 2, minY);
+      ctx.lineTo(mx + 10, maxY);
+      ctx.lineTo(mx, maxY);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.88)';
+      ctx.lineWidth = 1.4;
       traceWall();
       ctx.stroke();
       ctx.restore();
@@ -2752,111 +3038,203 @@ export class GameRenderer {
     }
 
     if (recipeId === 'daifuku') {
-      // 四层惊艳大剖面：白糯米皮 → 深紫红豆沙 → 淡奶油环 → 鲜红水润草莓（带星形白芯！）
-      ctx.fillStyle = '#fff6f3';
-      traceWall();
-      ctx.fill();
+      // 超可爱圆拱四层大剖面：薄糯米冰皮 → 细腻红豆沙 → 蓬松云朵淡奶油 → 水滴心形大草莓！
+      const { cx, cyTop, perpDist, localThick } = projectCenter();
+      const cy = cyTop + localThick * 0.46;
 
-      const { cx, cyTop, perpDist } = projectCenter();
-      const cy = cyTop + thick * 0.54;
-
+      // 1. 细腻红豆沙层
       const beanR = origRx * 0.78;
       if (perpDist < beanR) {
         const bw = Math.sqrt(beanR * beanR - perpDist * perpDist);
-        ctx.fillStyle = '#692d3b';
+        const bg = ctx.createRadialGradient(cx, cy - localThick * 0.1, 2, cx, cy, bw);
+        bg.addColorStop(0, '#7d3848');
+        bg.addColorStop(1, '#592330');
+        ctx.fillStyle = bg;
         ctx.beginPath();
-        ctx.ellipse(cx, cy, bw, thick * 0.44, 0, 0, TAU);
+        ctx.ellipse(cx, cy, bw, localThick * 0.45, 0, 0, TAU);
         ctx.fill();
       }
-      const creamR = origRx * 0.6;
+      // 2. 蓬松云朵状波浪淡奶油层
+      const creamR = origRx * 0.63;
       if (perpDist < creamR) {
         const cw = Math.sqrt(creamR * creamR - perpDist * perpDist);
-        ctx.fillStyle = '#fff6e8';
+        const ch = localThick * 0.4;
+        ctx.fillStyle = '#fff9ee';
         ctx.beginPath();
-        ctx.ellipse(cx, cy, cw, thick * 0.39, 0, 0, TAU);
+        ctx.ellipse(cx, cy, cw, ch, 0, 0, TAU);
+        for (let k = -2; k <= 2; k++) {
+          ctx.moveTo(cx + k * cw * 0.34 + ch * 0.45, cy + ch * 0.12);
+          ctx.arc(cx + k * cw * 0.34, cy + ch * 0.12, ch * 0.46, 0, TAU);
+        }
         ctx.fill();
       }
-      const berryR = origRx * 0.49;
+      // 3. 鲜红水润心形/水滴大草莓（带浅粉星芯 + 细微白丝 + 湿润高光！）
+      const berryR = origRx * 0.44;
       if (perpDist < berryR) {
-        const sw = Math.sqrt(berryR * berryR - perpDist * perpDist);
-        const sg = ctx.createRadialGradient(cx - sw * 0.15, cy - thick * 0.08, 1, cx, cy, sw);
-        sg.addColorStop(0, '#ff5c77');
-        sg.addColorStop(0.65, '#f0294b');
-        sg.addColorStop(1, '#ba1634');
+        const sw = Math.max(5, Math.sqrt(berryR * berryR - perpDist * perpDist));
+        const sh = localThick * 0.38;
+        const sg = ctx.createRadialGradient(cx - sw * 0.18, cy - sh * 0.25, 1, cx, cy, sw * 1.15);
+        sg.addColorStop(0, '#ff6680');
+        sg.addColorStop(0.55, '#f2294d');
+        sg.addColorStop(1, '#b81432');
         ctx.fillStyle = sg;
         ctx.beginPath();
-        ctx.ellipse(cx, cy, sw, thick * 0.34, 0, 0, TAU);
+        ctx.moveTo(cx, cy + sh * 1.05);
+        ctx.bezierCurveTo(cx - sw * 1.25, cy + sh * 0.45, cx - sw * 1.15, cy - sh * 0.95, cx, cy - sh * 0.78);
+        ctx.bezierCurveTo(cx + sw * 1.15, cy - sh * 0.95, cx + sw * 1.25, cy + sh * 0.45, cx, cy + sh * 1.05);
+        ctx.closePath();
         ctx.fill();
-        // 草莓浅粉白芯纹
-        ctx.fillStyle = '#ffd9e0';
+
+        // 浅粉草莓芯 + 淡白星形维管束
+        ctx.fillStyle = '#ffdfe6';
         ctx.beginPath();
-        ctx.ellipse(cx, cy, sw * 0.4, thick * 0.13, 0, 0, TAU);
+        ctx.ellipse(cx, cy - sh * 0.04, sw * 0.36, sh * 0.38, 0, 0, TAU);
         ctx.fill();
-        ctx.fillStyle = 'rgba(255,255,255,0.65)';
+        ctx.strokeStyle = 'rgba(255, 232, 238, 0.75)';
+        ctx.lineWidth = 1.0;
+        for (const ang of [-2.4, -0.7, 0.6, 2.5]) {
+          ctx.beginPath();
+          ctx.moveTo(cx, cy);
+          ctx.lineTo(cx + Math.cos(ang) * sw * 0.66, cy + Math.sin(ang) * sh * 0.56);
+          ctx.stroke();
+        }
+        // 水润反光点
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.8)';
         ctx.beginPath();
-        ctx.arc(cx - sw * 0.25, cy - thick * 0.1, 2.2, 0, TAU);
+        ctx.ellipse(cx - sw * 0.36, cy - sh * 0.26, Math.max(1.4, sw * 0.16), Math.max(1, sh * 0.12), -0.4, 0, TAU);
         ctx.fill();
       }
-    } else if (recipeId === 'onsen_egg') {
-      // 溏心温泉蛋大剖面：雪白蛋白 + 爆浆金黄流心蛋黄 + 向下垂流蛋液！
-      const { cx, cyTop, perpDist } = projectCenter();
-      const cy = cyTop + thick * 0.54;
-      const yolkR = origRx * 0.58;
-      if (perpDist < yolkR) {
-        const yw = Math.sqrt(yolkR * yolkR - perpDist * perpDist);
-        const yg = ctx.createRadialGradient(cx - yw * 0.2, cy - thick * 0.1, 2, cx, cy, yw * 1.1);
-        yg.addColorStop(0, '#ffe066');
-        yg.addColorStop(0.55, '#ffa61a');
-        yg.addColorStop(1, '#de7200');
-        ctx.fillStyle = yg;
-        ctx.beginPath();
-        ctx.ellipse(cx, cy, yw, thick * 0.42, 0, 0, TAU);
-        ctx.fill();
-        // 向下淌出的流心舌
-        ctx.beginPath();
-        ctx.ellipse(cx + 2, cy + thick * 0.36, yw * 0.52, thick * 0.32, 0, 0, TAU);
-        ctx.fill();
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
-        ctx.beginPath();
-        ctx.ellipse(cx - yw * 0.25, cy - thick * 0.12, yw * 0.28, thick * 0.09, -0.25, 0, TAU);
-        ctx.fill();
-      }
-    } else if (recipeId === 'cheese_mochi') {
-      // 芝士烤年糕：微焦金棕外皮包着浓稠奶黄拉丝芝士心！
-      ctx.fillStyle = '#fff5d1';
-      traceWall();
-      ctx.fill();
-      ctx.strokeStyle = '#c47c2b';
-      ctx.lineWidth = 4;
+      // 柔和淡粉糯米皮外晕
+      ctx.strokeStyle = 'rgba(232, 206, 200, 0.65)';
+      ctx.lineWidth = 1.8;
       traceWall();
       ctx.stroke();
-      const { cx, cyTop, segLen } = projectCenter();
-      ctx.fillStyle = '#ffe285';
-      ctx.beginPath();
-      ctx.ellipse(cx, cyTop + thick * 0.55, segLen * 0.36, thick * 0.32, 0, 0, TAU);
+      ctx.restore();
+      return;
+    } else if (recipeId === 'onsen_egg') {
+      // 爆浆溏心蛋圆拱剖面：嫩白蛋白 + 双层凝脂琥珀流心蛋黄 + 软萌垂流蛋液舌！
+      ctx.fillStyle = '#fffdf8';
+      traceWall();
       ctx.fill();
-      ctx.fillStyle = 'rgba(255,255,255,0.55)';
+      const { cx, cyTop, perpDist, localThick } = projectCenter();
+      const cy = cyTop + localThick * 0.44;
+      const yolkR = origRx * 0.56;
+      if (perpDist < yolkR) {
+        const yw = Math.sqrt(yolkR * yolkR - perpDist * perpDist);
+        const yh = localThick * 0.42;
+        // 外圈半凝固暖橘蛋黄边
+        ctx.fillStyle = '#f28b0c';
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, yw * 1.04, yh * 1.04, 0, 0, TAU);
+        ctx.fill();
+        // 内芯流亮琥珀溏心
+        const yg = ctx.createRadialGradient(cx - yw * 0.2, cy - yh * 0.25, 1.5, cx, cy, yw * 1.05);
+        yg.addColorStop(0, '#ffea80');
+        yg.addColorStop(0.5, '#ffad1f');
+        yg.addColorStop(1, '#de6f00');
+        ctx.fillStyle = yg;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, yw * 0.94, yh * 0.92, 0, 0, TAU);
+        ctx.fill();
+        // 向下滑落连接流心池的圆润蛋液舌
+        ctx.fillStyle = '#ffa61a';
+        ctx.beginPath();
+        ctx.moveTo(cx - yw * 0.44, cy + yh * 0.2);
+        ctx.bezierCurveTo(
+          cx - yw * 0.48,
+          cy + localThick * 0.72,
+          cx + yw * 0.54,
+          cy + localThick * 0.72,
+          cx + yw * 0.46,
+          cy + yh * 0.2
+        );
+        ctx.closePath();
+        ctx.fill();
+        // 油润双高光
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+        ctx.beginPath();
+        ctx.ellipse(cx - yw * 0.26, cy - yh * 0.24, Math.max(2, yw * 0.26), Math.max(1.2, yh * 0.18), -0.25, 0, TAU);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(cx + yw * 0.08, cy + yh * 0.42, Math.max(1.2, yh * 0.14), 0, TAU);
+        ctx.fill();
+      }
+      ctx.strokeStyle = 'rgba(218, 206, 186, 0.65)';
+      ctx.lineWidth = 1.2;
+      traceWall();
+      ctx.stroke();
+      ctx.restore();
+      return;
+    } else if (recipeId === 'cheese_mochi') {
+      // 芝士烤年糕：微焦薄脆皮 + 鼓鼓融化奶黄拉丝芝士芯！
+      ctx.fillStyle = '#fff8df';
+      traceWall();
+      ctx.fill();
+      const { cx, cyTop, segLen, localThick } = projectCenter();
+      const cg = ctx.createRadialGradient(cx, cyTop + localThick * 0.48, 2, cx, cyTop + localThick * 0.52, segLen * 0.42);
+      cg.addColorStop(0, '#fff4b8');
+      cg.addColorStop(0.55, '#ffe078');
+      cg.addColorStop(1, 'rgba(255, 224, 120, 0)');
+      ctx.fillStyle = cg;
       ctx.beginPath();
-      ctx.ellipse(cx - segLen * 0.08, cyTop + thick * 0.42, segLen * 0.18, thick * 0.1, 0, 0, TAU);
+      ctx.ellipse(cx, cyTop + localThick * 0.52, segLen * 0.4, localThick * 0.42, 0, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+      ctx.beginPath();
+      ctx.ellipse(cx - segLen * 0.08, cyTop + localThick * 0.36, segLen * 0.16, localThick * 0.12, 0, 0, TAU);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(184, 114, 42, 0.72)';
+      ctx.lineWidth = 2.6;
+      traceWall();
+      ctx.stroke();
+      ctx.restore();
+      return;
+    } else if (recipeId === 'strawberry_jelly') {
+      // 草莓水晶果冻：宝石粉半透明折射切面 + 淡粉草莓果肉微晕 + 折光斜条
+      const jg = ctx.createLinearGradient(0, minY, 0, maxY);
+      jg.addColorStop(0, '#ffb0c4');
+      jg.addColorStop(0.55, '#ff7396');
+      jg.addColorStop(1, '#d93662');
+      ctx.fillStyle = jg;
+      traceWall();
+      ctx.fill();
+      const { cx, cyTop, localThick } = projectCenter();
+      ctx.fillStyle = 'rgba(255, 232, 238, 0.42)';
+      ctx.beginPath();
+      ctx.ellipse(cx - 6, cyTop + localThick * 0.42, 12, localThick * 0.24, -0.15, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.36)';
+      ctx.beginPath();
+      ctx.moveTo(cx + 4, minY);
+      ctx.lineTo(cx + 12, minY);
+      ctx.lineTo(cx + 20, maxY);
+      ctx.lineTo(cx + 12, maxY);
+      ctx.closePath();
       ctx.fill();
     } else if (recipeId === 'matcha_pudding') {
+      // 抹茶布丁：嫩绿抹茶芯 + 顶部油亮琥珀焦糖帽（带微垂焦糖小舌！）
       ctx.fillStyle = '#5e2c11';
       ctx.beginPath();
       ctx.moveTo(runTop[0].x, runTop[0].y);
       for (let i = 1; i < runTop.length; i++) ctx.lineTo(runTop[i].x, runTop[i].y);
       for (let i = runTop.length - 1; i >= 0; i--) {
+        const drip = i % 2 === 1 ? 0.14 : 0;
+        const r = 0.28 + drip;
         ctx.lineTo(
-          runTop[i].x + (runBot[i].x - runTop[i].x) * 0.34,
-          runTop[i].y + (runBot[i].y - runTop[i].y) * 0.34
+          runTop[i].x + (runBot[i].x - runTop[i].x) * r,
+          runTop[i].y + (runBot[i].y - runTop[i].y) * r
         );
       }
       ctx.closePath();
       ctx.fill();
+      ctx.fillStyle = 'rgba(255, 232, 196, 0.35)';
+      ctx.fillRect(Math.min(a.x, b.x), minY + 1, Math.abs(b.x - a.x), 2.2);
     } else if (recipeId === 'tamago') {
-      // 日式厚蛋烧层叠螺旋蛋卷纹！
-      ctx.strokeStyle = 'rgba(184, 108, 18, 0.48)';
-      ctx.lineWidth = 1.9;
-      for (const ratio of [0.28, 0.54, 0.78]) {
+      // 日式厚蛋烧：清晰诱人的多层焦糖螺旋蛋卷年轮 + 细腻软绵气孔！
+      const { cx, cyTop, segLen, localThick } = projectCenter();
+      ctx.strokeStyle = 'rgba(176, 96, 12, 0.62)';
+      ctx.lineWidth = 1.8;
+      for (const ratio of [0.24, 0.5, 0.76]) {
         ctx.beginPath();
         for (let i = 0; i < runTop.length; i++) {
           const px = runTop[i].x + (runBot[i].x - runTop[i].x) * ratio;
@@ -2866,26 +3244,47 @@ export class GameRenderer {
         }
         ctx.stroke();
       }
-      const { cx, cyTop } = projectCenter();
-      ctx.strokeStyle = 'rgba(176, 98, 12, 0.5)';
-      ctx.lineWidth = 1.8;
+      // 双圈精致漩涡蛋卷芯
+      ctx.strokeStyle = 'rgba(164, 84, 8, 0.68)';
+      ctx.lineWidth = 1.7;
       ctx.beginPath();
-      ctx.ellipse(cx, cyTop + thick * 0.54, 14, thick * 0.28, 0, 0, TAU * 0.85);
+      const swRx = Math.min(18, segLen * 0.28);
+      ctx.ellipse(cx, cyTop + localThick * 0.5, swRx, localThick * 0.32, 0, 0.2, TAU * 0.9);
       ctx.stroke();
+      ctx.beginPath();
+      ctx.ellipse(cx, cyTop + localThick * 0.5, swRx * 0.52, localThick * 0.16, 0, 0.6, TAU * 0.85);
+      ctx.stroke();
+      // 软绵蛋孔点缀
+      ctx.fillStyle = 'rgba(202, 128, 22, 0.26)';
+      for (const [ox, oy, r] of [
+        [-14, 0.38, 1.3],
+        [15, 0.64, 1.1],
+        [-6, 0.72, 1.0],
+        [9, 0.32, 1.2],
+      ]) {
+        ctx.beginPath();
+        ctx.arc(cx + ox, cyTop + localThick * oy, r, 0, TAU);
+        ctx.fill();
+      }
     } else if (recipeId === 'salmon') {
-      ctx.strokeStyle = 'rgba(255, 245, 238, 0.78)';
-      ctx.lineWidth = 2.1;
-      const steps = Math.max(2, Math.floor(Math.hypot(b.x - a.x, b.y - a.y) / 16));
+      // 三文鱼剖面：柔和微弯奶油大理石油花纹
+      const steps = Math.max(2, Math.floor(Math.hypot(b.x - a.x, b.y - a.y) / 14));
       for (let s = 1; s < steps; s++) {
         const t = s / steps;
         const px = a.x + (b.x - a.x) * t;
         const py = a.y + (b.y - a.y) * t;
+        ctx.strokeStyle = 'rgba(255, 245, 236, 0.38)';
+        ctx.lineWidth = 4.0;
         ctx.beginPath();
-        ctx.moveTo(px - 3, py);
-        ctx.lineTo(px + 5, py + thick);
+        ctx.moveTo(px - 2, py);
+        ctx.quadraticCurveTo(px + 2, py + thick * 0.5, px + 5, py + thick);
+        ctx.stroke();
+        ctx.strokeStyle = 'rgba(255, 249, 244, 0.85)';
+        ctx.lineWidth = 1.8;
         ctx.stroke();
       }
     } else if (recipeId === 'watermelon') {
+      // 清脆西瓜四层剖面：红沙瓤 → 柔粉 → 嫩绿白瓤 → 深绿外皮 + 小黑籽！
       const drawBand = (r0: number, r1: number, color: string) => {
         ctx.fillStyle = color;
         ctx.beginPath();
@@ -2903,19 +3302,43 @@ export class GameRenderer {
         ctx.closePath();
         ctx.fill();
       };
-      drawBand(0.58, 0.74, '#eaf5cc');
-      drawBand(0.73, 1.04, '#256630');
+      drawBand(0.48, 0.62, '#ff9aa4');
+      drawBand(0.58, 0.77, '#ecf7d0');
+      drawBand(0.75, 1.04, '#256932');
+      // 切面点缀 2 颗小黑籽
+      const { cx, cyTop, segLen, localThick } = projectCenter();
+      ctx.fillStyle = '#2b1612';
+      for (const s of [-0.22, 0.2]) {
+        ctx.beginPath();
+        ctx.ellipse(cx + segLen * s, cyTop + localThick * 0.28, 2.2, 1.3, s, 0, TAU);
+        ctx.fill();
+      }
+    } else if (recipeId === 'tofu') {
+      // 嫩豆腐：丝滑玉石冷白水光切面
+      const tg = ctx.createLinearGradient(a.x, minY, b.x, maxY);
+      tg.addColorStop(0, '#ffffff');
+      tg.addColorStop(0.5, '#f4f6ef');
+      tg.addColorStop(1, '#e1e5da');
+      ctx.fillStyle = tg;
+      traceWall();
+      ctx.fill();
     } else if (recipeId === 'octopus' || recipeId === 'boss_octopus') {
+      // 章鱼雪白 Q 弹肉芯 + 柔粉微晕 + 珊瑚粉薄皮边
+      const { cx, cyTop, segLen, localThick } = projectCenter();
+      ctx.fillStyle = 'rgba(255, 206, 208, 0.42)';
+      ctx.beginPath();
+      ctx.ellipse(cx, cyTop + localThick * 0.45, segLen * 0.3, localThick * 0.26, 0, 0, TAU);
+      ctx.fill();
       ctx.strokeStyle = pal.innerEdge;
-      ctx.lineWidth = 3.6;
+      ctx.lineWidth = 3.0;
       ctx.beginPath();
       ctx.moveTo(runBot[0].x, runBot[0].y - 1);
       for (let i = 1; i < runBot.length; i++) ctx.lineTo(runBot[i].x, runBot[i].y - 1);
       ctx.stroke();
     }
 
-    ctx.strokeStyle = hexToRgba(pal.innerEdge, 0.5);
-    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = hexToRgba(pal.innerEdge, 0.42);
+    ctx.lineWidth = 1.0;
     traceWall();
     ctx.stroke();
     ctx.restore();
@@ -3051,28 +3474,37 @@ export class GameRenderer {
         ctx.ellipse(tx - 2, ty - 1, rx * 0.7, ry * 0.62, -0.1, 0, TAU);
         ctx.fill();
 
-        // 烤网细微焦痕 + 鼓泡焦斑
-        ctx.strokeStyle = 'rgba(138, 66, 14, 0.25)';
-        ctx.lineWidth = 3.2;
+        // 烤网细微焦痕 + 圆润烤鼓小泡 + 微微裂开吐出的奶黄拉丝芝士！
+        ctx.strokeStyle = 'rgba(138, 66, 14, 0.2)';
+        ctx.lineWidth = 2.8;
         ctx.lineCap = 'round';
         for (const dx of [-22, 0, 22]) {
           ctx.beginPath();
-          ctx.moveTo(tx + dx - 8, ty - ry * 0.56);
-          ctx.lineTo(tx + dx + 8, ty + ry * 0.56);
+          ctx.moveTo(tx + dx - 7, ty - ry * 0.54);
+          ctx.lineTo(tx + dx + 7, ty + ry * 0.54);
           ctx.stroke();
         }
-        ctx.fillStyle = 'rgba(132, 60, 12, 0.52)';
+        ctx.fillStyle = 'rgba(146, 68, 16, 0.42)';
         ctx.beginPath();
-        ctx.ellipse(tx - 12, ty - 6, 7.5, 4.5, -0.3, 0, TAU);
-        ctx.ellipse(tx + 14, ty + 4, 6.2, 4.0, 0.4, 0, TAU);
-        ctx.ellipse(tx + 2, ty - 11, 4.5, 3.2, 0.1, 0, TAU);
+        ctx.ellipse(tx - 13, ty - 6, 7.2, 4.2, -0.28, 0, TAU);
+        ctx.ellipse(tx + 14, ty + 5, 5.8, 3.6, 0.36, 0, TAU);
+        ctx.ellipse(tx + 3, ty - 11, 4.2, 2.8, 0.1, 0, TAU);
         ctx.fill();
-        // 烤裂开一丝丝隐约露出的奶白芝士！
-        ctx.strokeStyle = 'rgba(255, 248, 212, 0.78)';
-        ctx.lineWidth = 2;
+        // 鼓泡上的浅金烘烤亮边
+        ctx.fillStyle = 'rgba(255, 240, 198, 0.48)';
         ctx.beginPath();
-        ctx.moveTo(tx - 16, ty + 3);
-        ctx.quadraticCurveTo(tx - 2, ty - 2, tx + 11, ty + 2);
+        ctx.ellipse(tx - 14, ty - 7, 3.2, 1.6, -0.3, 0, TAU);
+        ctx.ellipse(tx + 13, ty + 4, 2.6, 1.4, 0.3, 0, TAU);
+        ctx.fill();
+        // 烤裂口吐出一点软糯奶黄芝士！
+        ctx.strokeStyle = '#ffe58f';
+        ctx.lineWidth = 4.2;
+        ctx.beginPath();
+        ctx.moveTo(tx - 15, ty + 3);
+        ctx.quadraticCurveTo(tx - 1, ty - 2, tx + 11, ty + 2);
+        ctx.stroke();
+        ctx.strokeStyle = '#fffdf0';
+        ctx.lineWidth = 1.8;
         ctx.stroke();
         break;
       }
@@ -3100,66 +3532,92 @@ export class GameRenderer {
           ctx.arc(tx + bx - lagX * 0.25, ty + by - lagY * 0.25, br, 0, TAU);
           ctx.fill();
         }
-        // 顶面淡奶白柔晕 + 鲜草莓薄片 + 双薄荷叶
+        // 顶面淡奶白柔晕 + 迷你云朵奶油座 + 水灵水滴小草莓 + 嫩绿双薄荷叶！
         const cap = ctx.createRadialGradient(tx - 3, ty - 4, 2, tx, ty - 1, rx * 0.48);
-        cap.addColorStop(0, 'rgba(255, 245, 248, 0.76)');
-        cap.addColorStop(0.7, 'rgba(255, 182, 202, 0.38)');
+        cap.addColorStop(0, 'rgba(255, 245, 248, 0.72)');
+        cap.addColorStop(0.7, 'rgba(255, 182, 202, 0.34)');
         cap.addColorStop(1, 'rgba(255, 107, 139, 0)');
         ctx.fillStyle = cap;
         ctx.beginPath();
         ctx.arc(tx, ty - 1, rx * 0.5, 0, TAU);
         ctx.fill();
 
-        ctx.fillStyle = '#479e4f';
-        ctx.beginPath();
-        ctx.ellipse(tx + 9, ty - 10, 7.5, 3.8, -0.5, 0, TAU);
-        ctx.ellipse(tx - 7, ty - 11, 5.8, 3.0, 0.55, 0, TAU);
-        ctx.fill();
-        ctx.fillStyle = '#e62950';
-        ctx.beginPath();
-        ctx.ellipse(tx, ty - 1, 10, 8.6, -0.15, 0, TAU);
-        ctx.fill();
-        ctx.fillStyle = '#ffd9e2';
-        for (const [dx, dy] of [
-          [-4, -1],
-          [2, -3],
-          [0, 3],
-          [5, 1],
-        ]) {
+        // 迷你奶油花座
+        ctx.fillStyle = 'rgba(255, 250, 244, 0.92)';
+        for (let k = 0; k < 6; k++) {
+          const ka = (k / 6) * TAU;
           ctx.beginPath();
-          ctx.arc(tx + dx, ty + dy - 1, 1.15, 0, TAU);
+          ctx.arc(tx + Math.cos(ka) * 6.8, ty + Math.sin(ka) * 6.2, 4.4, 0, TAU);
           ctx.fill();
         }
+        ctx.fillStyle = '#479e4f';
+        ctx.beginPath();
+        ctx.ellipse(tx + 9.5, ty - 8.5, 6.8, 3.2, -0.5, 0, TAU);
+        ctx.ellipse(tx - 7.5, ty - 9.2, 5.4, 2.6, 0.55, 0, TAU);
+        ctx.fill();
+        const jsg = ctx.createRadialGradient(tx - 2.5, ty - 3.5, 1, tx, ty - 1, 9.5);
+        jsg.addColorStop(0, '#ff738f');
+        jsg.addColorStop(0.55, '#eb264e');
+        jsg.addColorStop(1, '#b51232');
+        ctx.fillStyle = jsg;
+        ctx.beginPath();
+        ctx.moveTo(tx, ty + 7.2);
+        ctx.bezierCurveTo(tx - 10, ty + 3, tx - 9.2, ty - 8, tx, ty - 6.8);
+        ctx.bezierCurveTo(tx + 9.2, ty - 8, tx + 10, ty + 3, tx, ty + 7.2);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#ffebb8';
+        for (const [dx, dy] of [
+          [-3.4, -1.2],
+          [2.6, -2.5],
+          [0, 2.8],
+          [4.2, 0.8],
+        ]) {
+          ctx.beginPath();
+          ctx.arc(tx + dx, ty + dy - 0.5, 0.95, 0, TAU);
+          ctx.fill();
+        }
+        ctx.fillStyle = 'rgba(255,255,255,0.75)';
+        ctx.beginPath();
+        ctx.arc(tx - 3.2, ty - 3.4, 1.4, 0, TAU);
+        ctx.fill();
         break;
       }
 
       case 'salmon': {
-        // 顶部银蓝细鳞鱼皮窄边
-        const skinG = ctx.createLinearGradient(0, ty - ry, 0, ty - ry + 10);
-        skinG.addColorStop(0, '#495a66');
-        skinG.addColorStop(0.65, '#8ca0ad');
-        skinG.addColorStop(1, '#dae4ea');
+        // 顶部银蓝微闪细鳞鱼皮薄边
+        const skinG = ctx.createLinearGradient(0, ty - ry, 0, ty - ry + 9);
+        skinG.addColorStop(0, '#3e5260');
+        skinG.addColorStop(0.58, '#89a3b3');
+        skinG.addColorStop(0.88, '#dce6ec');
+        skinG.addColorStop(1, 'rgba(255, 180, 148, 0)');
         ctx.fillStyle = skinG;
-        ctx.fillRect(tx - rx - 6, ty - ry - 4, rx * 2 + 12, 12);
-        // 细腻肌理微丝
-        ctx.strokeStyle = 'rgba(255, 212, 188, 0.25)';
+        ctx.fillRect(tx - rx - 6, ty - ry - 4, rx * 2 + 12, 11);
+        // 细腻鱼肉顺纹微丝
+        ctx.strokeStyle = 'rgba(255, 208, 180, 0.24)';
         ctx.lineWidth = 1;
-        for (let i = -5; i <= 5; i++) {
-          const sx = tx + i * 14;
+        for (let i = -6; i <= 6; i++) {
+          const sx = tx + i * 12;
           ctx.beginPath();
-          ctx.moveTo(sx - 8, ty - ry + 8);
-          ctx.lineTo(sx + 10, ty + ry + 2);
+          ctx.moveTo(sx - 9, ty - ry + 8);
+          ctx.quadraticCurveTo(sx + 1, ty, sx + 12, ty + ry + 2);
           ctx.stroke();
         }
-        // 优雅弧形白色大理石脂肪斜纹
-        ctx.strokeStyle = 'rgba(255, 245, 238, 0.84)';
+        // 自然柔弯羽化奶油大理石脂肪纹（双层晕染，彻底告别硬白胶带！）
         ctx.lineCap = 'round';
         for (let i = -3; i <= 3; i++) {
-          const sx = tx + i * 21;
-          ctx.lineWidth = i % 2 === 0 ? 4.8 : 3.4;
+          const sx = tx + i * 20;
+          const wobble = (i % 2 === 0 ? 1 : -1) * 3.2;
+          // 外层柔羽化粉白晕
+          ctx.strokeStyle = 'rgba(255, 224, 204, 0.36)';
+          ctx.lineWidth = i % 2 === 0 ? 7.2 : 5.4;
           ctx.beginPath();
-          ctx.moveTo(sx - 10, ty - ry + 7);
-          ctx.quadraticCurveTo(sx + 2, ty, sx + 16, ty + ry + 4);
+          ctx.moveTo(sx - 11, ty - ry + 6);
+          ctx.bezierCurveTo(sx - 2 + wobble, ty - ry * 0.25, sx + 6 - wobble, ty + ry * 0.32, sx + 17, ty + ry + 3);
+          ctx.stroke();
+          // 内层丝滑奶白油花芯
+          ctx.strokeStyle = 'rgba(255, 248, 242, 0.8)';
+          ctx.lineWidth = i % 2 === 0 ? 3.1 : 2.1;
           ctx.stroke();
         }
         break;
@@ -3190,26 +3648,37 @@ export class GameRenderer {
         }
         ctx.restore();
 
-        // 翠绿葱花圈
+        // 翠绿葱花圈（带嫩白内芯 + 淡淡投阴影）
         for (const [dx, dy, r] of [
-          [-10, -5, 4.9],
-          [8, -7, 4.4],
-          [2, 6, 5.2],
-          [-7, 9, 4.0],
-          [12, 4, 3.8],
+          [-10, -5, 4.8],
+          [8, -7, 4.3],
+          [2, 6, 5.1],
+          [-7, 9, 3.9],
+          [12, 4, 3.7],
         ]) {
-          ctx.fillStyle = 'rgba(130, 196, 106, 0.26)';
+          ctx.fillStyle = 'rgba(60, 92, 46, 0.16)';
+          ctx.beginPath();
+          ctx.arc(tx + dx + 0.6, ty + dy + 1.0, r + 0.8, 0, TAU);
+          ctx.fill();
+          ctx.fillStyle = 'rgba(232, 248, 216, 0.82)';
           ctx.beginPath();
           ctx.arc(tx + dx, ty + dy, r, 0, TAU);
           ctx.fill();
-          ctx.strokeStyle = '#539e46';
-          ctx.lineWidth = 2.4;
+          ctx.strokeStyle = '#4f9e42';
+          ctx.lineWidth = 2.2;
           ctx.stroke();
         }
-        // 一小撮鲜绿山葵泥点缀
-        ctx.fillStyle = '#9fd15c';
+        // 一小坨立体现磨鲜绿山葵泥 + 高光
+        ctx.fillStyle = 'rgba(82, 118, 42, 0.2)';
         ctx.beginPath();
-        ctx.arc(tx + 14, ty - 12, 3.8, 0, TAU);
+        ctx.arc(tx + 14.8, ty - 11, 4.4, 0, TAU);
+        ctx.fill();
+        const wg = ctx.createRadialGradient(tx + 13, ty - 13.5, 0.6, tx + 14, ty - 12, 4.6);
+        wg.addColorStop(0, '#c8eb78');
+        wg.addColorStop(1, '#76b036');
+        ctx.fillStyle = wg;
+        ctx.beginPath();
+        ctx.arc(tx + 14, ty - 12, 4.2, 0, TAU);
         ctx.fill();
         break;
       }
@@ -3218,29 +3687,69 @@ export class GameRenderer {
         // 细腻哑光糯米手粉微粒平铺
         if (textures.grainLightPattern) {
           ctx.save();
-          ctx.globalAlpha = 0.85;
+          ctx.globalAlpha = 0.82;
           ctx.fillStyle = textures.grainLightPattern;
           ctx.fillRect(tx - rx * 1.4, ty - ry * 1.4, rx * 2.8, ry * 2.8);
           ctx.restore();
         }
-        // 顶部柔和草莓粉晕
-        const blush = ctx.createRadialGradient(tx, ty, 3, tx, ty, rx * 0.65);
-        blush.addColorStop(0, hasBeenCut ? 'rgba(255, 128, 148, 0.46)' : 'rgba(255, 174, 188, 0.42)');
+        // 内部隐隐透出的柔粉草莓红晕（软萌诱人！）
+        const blush = ctx.createRadialGradient(tx, ty + 1, 3, tx, ty, rx * 0.68);
+        blush.addColorStop(0, hasBeenCut ? 'rgba(255, 118, 142, 0.42)' : 'rgba(255, 168, 186, 0.38)');
+        blush.addColorStop(0.6, 'rgba(255, 212, 220, 0.14)');
         blush.addColorStop(1, 'rgba(255, 240, 238, 0)');
         ctx.fillStyle = blush;
         ctx.beginPath();
-        ctx.arc(tx, ty, rx * 0.68, 0, TAU);
+        ctx.arc(tx, ty, rx * 0.72, 0, TAU);
         ctx.fill();
 
-        // 顶面小草莓尖 + 嫩绿双叶
-        ctx.fillStyle = '#ff4464';
+        // 顶部撒落的几粒极细雪白糖粉小点
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.78)';
+        for (const [px, py, pr] of [
+          [-18, -10, 1.3],
+          [16, -13, 1.1],
+          [-14, 14, 1.2],
+          [19, 10, 1.0],
+          [5, 19, 1.2],
+        ]) {
+          ctx.beginPath();
+          ctx.arc(tx + px, ty + py, pr, 0, TAU);
+          ctx.fill();
+        }
+
+        // 精致立体小水滴草莓徽章 + 三片嫩绿小叶
+        ctx.fillStyle = 'rgba(180, 96, 108, 0.18)';
         ctx.beginPath();
-        ctx.arc(tx, ty - 1, 7.2, 0, TAU);
+        ctx.ellipse(tx + 0.8, ty + 3.2, 8.2, 6.2, 0, 0, TAU);
         ctx.fill();
-        ctx.fillStyle = '#4ea854';
+        const sg = ctx.createRadialGradient(tx - 2.5, ty - 2, 1, tx, ty + 1, 9);
+        sg.addColorStop(0, '#ff7a92');
+        sg.addColorStop(0.55, '#ff3b5c');
+        sg.addColorStop(1, '#c91838');
+        ctx.fillStyle = sg;
         ctx.beginPath();
-        ctx.ellipse(tx + 5, ty - 7, 5, 2.5, -0.5, 0, TAU);
-        ctx.ellipse(tx - 4, ty - 7, 4.5, 2.2, 0.6, 0, TAU);
+        ctx.moveTo(tx, ty + 8.4);
+        ctx.bezierCurveTo(tx - 9.5, ty + 4, tx - 9, ty - 6.5, tx, ty - 5.2);
+        ctx.bezierCurveTo(tx + 9, ty - 6.5, tx + 9.5, ty + 4, tx, ty + 8.4);
+        ctx.closePath();
+        ctx.fill();
+        // 小金籽
+        ctx.fillStyle = '#ffe9a8';
+        for (const [dx, dy] of [
+          [-3, 0.5],
+          [2.8, 0.2],
+          [0, 3.8],
+          [-1.5, -2],
+        ]) {
+          ctx.beginPath();
+          ctx.arc(tx + dx, ty + dy, 0.8, 0, TAU);
+          ctx.fill();
+        }
+        // 嫩绿草莓蒂双叶
+        ctx.fillStyle = '#48a852';
+        ctx.beginPath();
+        ctx.ellipse(tx + 4.8, ty - 6.2, 5.2, 2.3, -0.45, 0, TAU);
+        ctx.ellipse(tx - 4.6, ty - 6.2, 4.8, 2.2, 0.5, 0, TAU);
+        ctx.ellipse(tx, ty - 7.8, 2.2, 3.2, 0, 0, TAU);
         ctx.fill();
         break;
       }
@@ -3253,20 +3762,43 @@ export class GameRenderer {
           ctx.fillRect(tx - rx * 1.4, ty - ry * 1.4, rx * 2.8, ry * 2.8);
           ctx.restore();
         }
-        ctx.fillStyle = 'rgba(196, 118, 22, 0.25)';
-        for (let x = -rx + 12; x <= rx - 12; x += 22) {
+        // 柔和焦糖卷边烤色（比死板直条更像刚出锅的蓬松厚蛋烧！）
+        ctx.fillStyle = 'rgba(198, 114, 18, 0.22)';
+        for (let x = -rx + 14; x <= rx - 14; x += 21) {
           ctx.beginPath();
-          ctx.roundRect(tx + x - 5, ty - ry + 6, 10, ry * 2 - 12, 4);
+          ctx.ellipse(tx + x, ty, 5.8, ry * 0.72, 0.04, 0, TAU);
           ctx.fill();
         }
-        ctx.strokeStyle = 'rgba(166, 92, 12, 0.34)';
-        ctx.lineWidth = 2.0;
+        // 顶部柔和铁板焦边与蛋卷折痕
+        const edgeToast = ctx.createLinearGradient(0, ty - ry, 0, ty + ry);
+        edgeToast.addColorStop(0, 'rgba(176, 94, 12, 0.28)');
+        edgeToast.addColorStop(0.22, 'rgba(255, 224, 102, 0)');
+        edgeToast.addColorStop(0.78, 'rgba(255, 224, 102, 0)');
+        edgeToast.addColorStop(1, 'rgba(176, 94, 12, 0.28)');
+        ctx.fillStyle = edgeToast;
+        ctx.fillRect(tx - rx, ty - ry, rx * 2, ry * 2);
+        ctx.strokeStyle = 'rgba(166, 92, 12, 0.26)';
+        ctx.lineWidth = 1.6;
         ctx.beginPath();
-        ctx.moveTo(tx - rx + 6, ty - ry * 0.42);
-        ctx.lineTo(tx + rx - 6, ty - ry * 0.42);
-        ctx.moveTo(tx - rx + 6, ty + ry * 0.42);
-        ctx.lineTo(tx + rx - 6, ty + ry * 0.42);
+        ctx.moveTo(tx - rx + 8, ty - ry * 0.44);
+        ctx.lineTo(tx + rx - 8, ty - ry * 0.44);
+        ctx.moveTo(tx - rx + 8, ty + ry * 0.44);
+        ctx.lineTo(tx + rx - 8, ty + ry * 0.44);
         ctx.stroke();
+        // 细腻蛋香微气孔
+        ctx.fillStyle = 'rgba(178, 100, 14, 0.2)';
+        for (const [px, py, pr] of [
+          [-26, -8, 1.5],
+          [-6, 10, 1.3],
+          [18, -9, 1.4],
+          [32, 6, 1.2],
+          [-38, 9, 1.1],
+          [5, -4, 1.0],
+        ]) {
+          ctx.beginPath();
+          ctx.arc(tx + px, ty + py, pr, 0, TAU);
+          ctx.fill();
+        }
         break;
       }
 
@@ -3306,20 +3838,30 @@ export class GameRenderer {
           ctx.restore();
         }
 
-        // 放射状晶莹瓜籽
-        for (let i = 0; i < 10; i++) {
-          const a = (i / 10) * TAU + 0.15;
-          const dist = rx * (i % 2 === 0 ? 0.48 : 0.34);
+        // 放射状精致水滴形乌亮黑籽（尖头朝向瓜心 + 柔红籽窝 + 晶莹小白反光点！）
+        for (let i = 0; i < 12; i++) {
+          const a = (i / 12) * TAU + 0.14;
+          const dist = rx * (i % 2 === 0 ? 0.5 : 0.34);
           ctx.save();
           ctx.translate(tx + Math.cos(a) * dist, ty + Math.sin(a) * dist);
           ctx.rotate(a);
-          ctx.fillStyle = '#291612';
+          // 浅暗红小籽窝
+          ctx.fillStyle = 'rgba(154, 18, 34, 0.24)';
           ctx.beginPath();
-          ctx.ellipse(0, 0, 4.3, 2.3, 0, 0, TAU);
+          ctx.ellipse(0.4, 0.5, 4.6, 2.5, 0, 0, TAU);
           ctx.fill();
-          ctx.fillStyle = 'rgba(255,255,255,0.45)';
+          // 水滴形黑籽（左端尖朝向圆心）
+          ctx.fillStyle = '#261410';
           ctx.beginPath();
-          ctx.arc(-1.2, -0.6, 0.8, 0, TAU);
+          ctx.moveTo(-4.4, 0);
+          ctx.bezierCurveTo(-1.2, -2.6, 3.8, -2.5, 4.0, 0);
+          ctx.bezierCurveTo(3.8, 2.5, -1.2, 2.6, -4.4, 0);
+          ctx.closePath();
+          ctx.fill();
+          // 晶莹高光小点
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.58)';
+          ctx.beginPath();
+          ctx.ellipse(0.8, -0.75, 1.3, 0.55, -0.15, 0, TAU);
           ctx.fill();
           ctx.restore();
         }
@@ -3330,19 +3872,19 @@ export class GameRenderer {
         ctx.save();
         ctx.translate(tx, ty - 1);
         const cg = ctx.createRadialGradient(-8, -8, 3, 0, 0, rx * 0.78);
-        cg.addColorStop(0, '#a65c26');
-        cg.addColorStop(0.58, '#663112');
-        cg.addColorStop(1, '#421d08');
+        cg.addColorStop(0, '#b3662c');
+        cg.addColorStop(0.56, '#693212');
+        cg.addColorStop(1, '#401b07');
         ctx.fillStyle = cg;
         ctx.beginPath();
         ctx.ellipse(0, 0, rx * 0.74, ry * 0.7, 0, 0, TAU);
         const drips = [
-          [0.3, 0.72, 9.5],
-          [1.35, 0.74, 8.5],
-          [2.35, 0.72, 9.8],
-          [3.5, 0.7, 8.0],
-          [4.65, 0.72, 8.5],
-          [5.55, 0.7, 7.6],
+          [0.3, 0.72, 9.2],
+          [1.35, 0.74, 8.2],
+          [2.35, 0.72, 9.5],
+          [3.5, 0.7, 7.8],
+          [4.65, 0.72, 8.4],
+          [5.55, 0.7, 7.4],
         ];
         for (const [ang, distK, dr] of drips) {
           const dx = Math.cos(ang) * rx * distK;
@@ -3351,28 +3893,65 @@ export class GameRenderer {
           ctx.arc(dx, dy, dr, 0, TAU);
         }
         ctx.fill();
-        ctx.fillStyle = 'rgba(255, 232, 198, 0.46)';
+        // 焦糖帽油亮弯月高光
+        ctx.fillStyle = 'rgba(255, 232, 198, 0.5)';
         ctx.beginPath();
-        ctx.ellipse(-10, -10, 12, 5.2, -0.45, 0, TAU);
+        ctx.ellipse(-11, -11, 11, 4.6, -0.45, 0, TAU);
         ctx.fill();
-        ctx.fillStyle = 'rgba(255, 240, 214, 0.38)';
+
+        // 正中超可爱的迷你奶油小花 + 嫩绿小薄荷叶 + 糖渍小红樱桃！
+        ctx.fillStyle = 'rgba(42, 16, 4, 0.25)';
         ctx.beginPath();
-        ctx.arc(6, -14, 3.2, 0, TAU);
+        ctx.arc(0.8, 1.8, 10.2, 0, TAU);
+        ctx.fill();
+        ctx.fillStyle = '#fff9ee';
+        for (let k = 0; k < 6; k++) {
+          const ka = (k / 6) * TAU;
+          ctx.beginPath();
+          ctx.arc(Math.cos(ka) * 4.8, Math.sin(ka) * 4.5, 4.4, 0, TAU);
+          ctx.fill();
+        }
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(0, 0, 5.2, 0, TAU);
+        ctx.fill();
+        // 小薄荷叶
+        ctx.fillStyle = '#5ab850';
+        ctx.beginPath();
+        ctx.ellipse(6.5, -5.2, 5.4, 2.5, -0.6, 0, TAU);
+        ctx.fill();
+        // 迷你红樱桃
+        const chG = ctx.createRadialGradient(-1.8, -2.2, 0.6, 0, -0.5, 4.8);
+        chG.addColorStop(0, '#ff8aa0');
+        chG.addColorStop(0.55, '#e8294c');
+        chG.addColorStop(1, '#9e102c');
+        ctx.fillStyle = chG;
+        ctx.beginPath();
+        ctx.arc(-0.5, -0.6, 4.4, 0, TAU);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+        ctx.beginPath();
+        ctx.arc(-2, -2.1, 1.25, 0, TAU);
         ctx.fill();
         ctx.restore();
         break;
       }
 
       case 'puffer_bomb': {
-        ctx.fillStyle = 'rgba(255, 248, 224, 0.32)';
+        // 柔焦奶白圆肚皮渐变 + 可爱浅棕虎斑圆点
+        const bellyG = ctx.createRadialGradient(tx, ty + ry * 0.46, 2, tx, ty + ry * 0.42, rx * 0.64);
+        bellyG.addColorStop(0, 'rgba(255, 250, 232, 0.56)');
+        bellyG.addColorStop(0.65, 'rgba(255, 246, 218, 0.22)');
+        bellyG.addColorStop(1, 'rgba(255, 246, 218, 0)');
+        ctx.fillStyle = bellyG;
         ctx.beginPath();
-        ctx.ellipse(tx, ty + ry * 0.36, rx * 0.56, ry * 0.32, 0, 0, TAU);
+        ctx.ellipse(tx, ty + ry * 0.36, rx * 0.66, ry * 0.42, 0, 0, TAU);
         ctx.fill();
-        ctx.fillStyle = 'rgba(128, 68, 18, 0.25)';
+        ctx.fillStyle = 'rgba(128, 68, 18, 0.22)';
         ctx.beginPath();
-        ctx.ellipse(tx - 15, ty - 16, 7.5, 4.8, -0.4, 0, TAU);
-        ctx.ellipse(tx + 16, ty - 14, 6.8, 4.6, 0.3, 0, TAU);
-        ctx.ellipse(tx, ty - 23, 5.8, 3.8, 0, 0, TAU);
+        ctx.ellipse(tx - 14, ty - 16, 6.8, 4.2, -0.4, 0, TAU);
+        ctx.ellipse(tx + 15, ty - 14, 6.2, 4.0, 0.3, 0, TAU);
+        ctx.ellipse(tx, ty - 22, 5.2, 3.4, 0, 0, TAU);
         ctx.fill();
         break;
       }
@@ -3409,11 +3988,21 @@ export class GameRenderer {
     }
 
     ctx.save();
-    if (!isHazard) {
-      ctx.fillStyle = isBoss ? 'rgba(255, 224, 130, 0.48)' : 'rgba(255, 214, 214, 0.58)';
+    // 柔焦桃粉腮红（章鱼/章鱼王萌粉、河豚气鼓鼓暖橘红！）
+    const cheekColor = isHazard
+      ? 'rgba(255, 114, 72, 0.42)'
+      : isBoss
+        ? 'rgba(255, 224, 148, 0.5)'
+        : 'rgba(255, 210, 212, 0.62)';
+    for (const side of [-1, 1]) {
+      const cx = tx + side * (eyeGap + 5.8 * s);
+      const cy = ty + 7.6 * s;
+      const cg = ctx.createRadialGradient(cx, cy, 0.5, cx, cy, 7.2 * s);
+      cg.addColorStop(0, cheekColor);
+      cg.addColorStop(1, 'rgba(255, 200, 200, 0)');
+      ctx.fillStyle = cg;
       ctx.beginPath();
-      ctx.ellipse(tx - eyeGap - 6 * s, ty + 8 * s, 6.4 * s, 3.6 * s, 0, 0, TAU);
-      ctx.ellipse(tx + eyeGap + 6 * s, ty + 8 * s, 6.4 * s, 3.6 * s, 0, 0, TAU);
+      ctx.ellipse(cx, cy, 7.2 * s, 4.4 * s, 0, 0, TAU);
       ctx.fill();
     }
 
@@ -3424,115 +4013,174 @@ export class GameRenderer {
       const ey = ty;
       if (piece.mood === 'ouch') {
         ctx.strokeStyle = '#2d1612';
-        ctx.lineWidth = 2.8 * s;
+        ctx.lineWidth = 2.7 * s;
         ctx.lineCap = 'round';
         ctx.lineJoin = 'round';
         ctx.beginPath();
-        ctx.moveTo(ex - side * 5 * s, ey - 4.5 * s);
-        ctx.lineTo(ex + side * 3 * s, ey);
-        ctx.lineTo(ex - side * 5 * s, ey + 4.5 * s);
+        ctx.moveTo(ex - side * 4.8 * s, ey - 4.2 * s);
+        ctx.lineTo(ex + side * 2.8 * s, ey);
+        ctx.lineTo(ex - side * 4.8 * s, ey + 4.2 * s);
         ctx.stroke();
       } else if (piece.mood === 'dizzy') {
+        ctx.strokeStyle = '#2d1612';
+        ctx.lineWidth = 2.4 * s;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(ex - 3.8 * s, ey - 3.8 * s);
+        ctx.lineTo(ex + 3.8 * s, ey + 3.8 * s);
+        ctx.moveTo(ex + 3.8 * s, ey - 3.8 * s);
+        ctx.lineTo(ex - 3.8 * s, ey + 3.8 * s);
+        ctx.stroke();
+      } else if (isBlinking) {
         ctx.strokeStyle = '#2d1612';
         ctx.lineWidth = 2.5 * s;
         ctx.lineCap = 'round';
         ctx.beginPath();
-        ctx.moveTo(ex - 4 * s, ey - 4 * s);
-        ctx.lineTo(ex + 4 * s, ey + 4 * s);
-        ctx.moveTo(ex + 4 * s, ey - 4 * s);
-        ctx.lineTo(ex - 4 * s, ey + 4 * s);
-        ctx.stroke();
-      } else if (isBlinking) {
-        ctx.strokeStyle = '#2d1612';
-        ctx.lineWidth = 2.6 * s;
-        ctx.lineCap = 'round';
-        ctx.beginPath();
-        ctx.arc(ex, ey + 1 * s, 4.8 * s, Math.PI + 0.3, -0.3);
+        ctx.arc(ex, ey + 1.2 * s, 4.6 * s, Math.PI + 0.35, -0.35);
         ctx.stroke();
       } else {
-        ctx.fillStyle = '#fffaf6';
+        // 水灵玻璃珠大眼：柔白眼白 + 深可可瞳孔 + 瞳底暖光月牙 + 双星高光点！
+        const er = eyeR * (piece.mood === 'nervous' ? 1.16 : 1.04);
+        ctx.fillStyle = '#fffbf8';
         ctx.beginPath();
-        ctx.arc(ex, ey, eyeR * (piece.mood === 'nervous' ? 1.15 : 1), 0, TAU);
+        ctx.arc(ex, ey, er, 0, TAU);
         ctx.fill();
-        ctx.fillStyle = '#24120e';
+        const pr = er * (piece.mood === 'nervous' ? 0.56 : 0.76);
+        const px = ex + lookX;
+        const py = ey + lookY;
+        ctx.fillStyle = '#26120e';
         ctx.beginPath();
-        ctx.arc(ex + lookX, ey + lookY, eyeR * (piece.mood === 'nervous' ? 0.56 : 0.72), 0, TAU);
+        ctx.arc(px, py, pr, 0, TAU);
         ctx.fill();
+        // 瞳底柔和反射光
+        ctx.fillStyle = isHazard ? 'rgba(232, 152, 66, 0.36)' : 'rgba(255, 138, 166, 0.38)';
+        ctx.beginPath();
+        ctx.arc(px + 0.4 * s, py + pr * 0.38, pr * 0.44, 0, TAU);
+        ctx.fill();
+        // 双星高光点
         ctx.fillStyle = '#ffffff';
         ctx.beginPath();
-        ctx.arc(ex + lookX - 1.7 * s, ey + lookY - 1.8 * s, eyeR * 0.29, 0, TAU);
+        ctx.arc(px - 1.6 * s, py - 1.7 * s, er * 0.3, 0, TAU);
         ctx.fill();
         ctx.beginPath();
-        ctx.arc(ex + lookX + 1.5 * s, ey + lookY + 1.4 * s, eyeR * 0.13, 0, TAU);
+        ctx.arc(px + 1.5 * s, py + 1.3 * s, er * 0.14, 0, TAU);
         ctx.fill();
       }
 
       if (isHazard || isBoss) {
         ctx.strokeStyle = isHazard ? '#4a1d0c' : '#521028';
-        ctx.lineWidth = 3.0 * s;
+        ctx.lineWidth = 2.8 * s;
         ctx.lineCap = 'round';
         ctx.beginPath();
-        ctx.moveTo(ex - side * 6 * s, ey - eyeR - 1 * s);
-        ctx.lineTo(ex + side * 6 * s, ey - eyeR - 5 * s);
+        ctx.moveTo(ex - side * 5.6 * s, ey - eyeR - 0.8 * s);
+        ctx.lineTo(ex + side * 5.6 * s, ey - eyeR - 4.8 * s);
         ctx.stroke();
       }
     }
 
+    // 靠近刀刃惊慌时额角冒出一滴可爱小冷汗 💧
+    if (!isHazard && piece.mood === 'nervous') {
+      const sx = tx + eyeGap + 8 * s;
+      const sy = ty - 9 * s;
+      ctx.fillStyle = 'rgba(176, 232, 255, 0.92)';
+      ctx.beginPath();
+      ctx.moveTo(sx, sy - 5.2 * s);
+      ctx.bezierCurveTo(sx + 4.2 * s, sy + 0.5 * s, sx + 3.4 * s, sy + 4.6 * s, sx, sy + 4.6 * s);
+      ctx.bezierCurveTo(sx - 3.4 * s, sy + 4.6 * s, sx - 4.2 * s, sy + 0.5 * s, sx, sy - 5.2 * s);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(sx - 0.9 * s, sy + 1.1 * s, 1.0 * s, 0, TAU);
+      ctx.fill();
+    }
+
     ctx.strokeStyle = '#3b1914';
-    ctx.lineWidth = 2.2 * s;
+    ctx.lineWidth = 2.1 * s;
     ctx.lineCap = 'round';
     if (piece.mood === 'ouch' || piece.mood === 'nervous') {
       ctx.fillStyle = '#8c2828';
       ctx.beginPath();
-      ctx.ellipse(tx, ty + 10.5 * s, 4.2 * s, 5 * s, 0, 0, TAU);
+      ctx.ellipse(tx, ty + 10.2 * s, 4.0 * s, 4.6 * s, 0, 0, TAU);
       ctx.fill();
       ctx.stroke();
     } else if (isHazard) {
       ctx.beginPath();
-      ctx.arc(tx, ty + 14 * s, 5.5 * s, Math.PI + 0.4, -0.4);
+      ctx.arc(tx, ty + 13.5 * s, 5.2 * s, Math.PI + 0.42, -0.42);
       ctx.stroke();
-    } else {
-      ctx.fillStyle = '#c43b42';
+    } else if (isBoss) {
+      ctx.fillStyle = '#a82242';
       ctx.beginPath();
-      ctx.arc(tx, ty + 9.5 * s, 3.6 * s, 0, TAU);
+      ctx.ellipse(tx, ty + 9.2 * s, 4.0 * s, 3.2 * s, 0, 0, TAU);
+      ctx.fill();
+    } else {
+      // 小章鱼软萌嘟嘟“o”小嘴 + 淡淡小粉舌高光
+      ctx.fillStyle = '#b82f3a';
+      ctx.beginPath();
+      ctx.ellipse(tx, ty + 8.8 * s, 3.8 * s, 3.2 * s, 0, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255, 168, 174, 0.72)';
+      ctx.beginPath();
+      ctx.arc(tx, ty + 9.9 * s, 1.7 * s, 0, TAU);
       ctx.fill();
     }
     ctx.restore();
   }
 
   private drawBossCrown(ctx: CanvasRenderingContext2D, x: number, y: number, time: number): void {
-    const bob = Math.sin(time * 5) * 2.5;
+    const bob = Math.sin(time * 5) * 2.2;
     ctx.save();
     ctx.translate(x, y + bob);
-    ctx.rotate(Math.sin(time * 3) * 0.08);
-    ctx.fillStyle = 'rgba(40, 14, 10, 0.24)';
+    ctx.rotate(Math.sin(time * 3) * 0.07);
+    ctx.fillStyle = 'rgba(40, 14, 10, 0.22)';
     ctx.beginPath();
-    ctx.ellipse(0, 12, 18, 5, 0, 0, TAU);
+    ctx.ellipse(0, 11.5, 17, 4.5, 0, 0, TAU);
     ctx.fill();
 
     const grad = ctx.createLinearGradient(0, -14, 0, 10);
-    grad.addColorStop(0, '#fff6b3');
+    grad.addColorStop(0, '#fff7bd');
     grad.addColorStop(0.5, '#ffd147');
-    grad.addColorStop(1, '#cc7f0a');
+    grad.addColorStop(1, '#c97c08');
     ctx.fillStyle = grad;
     ctx.beginPath();
-    ctx.moveTo(-19, 9);
-    ctx.lineTo(-22, -9);
-    ctx.lineTo(-9, -1);
-    ctx.lineTo(0, -15);
-    ctx.lineTo(9, -1);
-    ctx.lineTo(22, -9);
-    ctx.lineTo(19, 9);
+    ctx.moveTo(-18, 9);
+    ctx.lineTo(-21, -8);
+    ctx.lineTo(-9, -0.5);
+    ctx.lineTo(0, -14);
+    ctx.lineTo(9, -0.5);
+    ctx.lineTo(21, -8);
+    ctx.lineTo(18, 9);
     ctx.closePath();
     ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 250, 214, 0.75)';
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
 
-    ctx.fillStyle = '#ff4d6d';
+    // 三个圆润小金珠尖顶
+    ctx.fillStyle = '#fff3ad';
+    for (const [px, py, pr] of [
+      [-21, -9, 2.5],
+      [0, -15, 3.0],
+      [21, -9, 2.5],
+    ]) {
+      ctx.beginPath();
+      ctx.arc(px, py, pr, 0, TAU);
+      ctx.fill();
+    }
+
+    // 主红宝石 + 两侧青绿副钻
+    ctx.fillStyle = '#4ad6b8';
     ctx.beginPath();
-    ctx.arc(0, 2, 3.8, 0, TAU);
+    ctx.arc(-10, 3.2, 2.1, 0, TAU);
+    ctx.arc(10, 3.2, 2.1, 0, TAU);
+    ctx.fill();
+    ctx.fillStyle = '#ff4268';
+    ctx.beginPath();
+    ctx.arc(0, 2.2, 3.8, 0, TAU);
     ctx.fill();
     ctx.fillStyle = '#fff5f7';
     ctx.beginPath();
-    ctx.arc(-1, 1, 1.2, 0, TAU);
+    ctx.arc(-1.1, 1.0, 1.3, 0, TAU);
     ctx.fill();
     ctx.restore();
   }
@@ -3548,21 +4196,68 @@ export class GameRenderer {
     lagY: number
   ): void {
     const spikes = 12;
-    const baseR = piece.boundRadius * 0.86;
-    const tipR = piece.boundRadius + 11 + Math.sin(time * 12) * 2;
+    const baseR = piece.boundRadius * 0.84;
+    const tipR = piece.boundRadius + 12.2 + Math.sin(time * 10) * 1.8;
     ctx.save();
-    ctx.translate(piece.x + lagX * 0.5, piece.y + liftY + lagY * 0.5 + 4);
+    ctx.translate(piece.x + lagX * 0.48, piece.y + liftY + lagY * 0.48 + 1.5);
     ctx.rotate(piece.angle);
     ctx.scale(scaleBoost, scaleBoost);
+
+    // 左右一对随呼吸扑扇的可爱半透明小胸鳍！
+    const flap = Math.sin(time * 14 + piece.id) * 0.24;
+    for (const side of [-1, 1]) {
+      ctx.save();
+      ctx.translate(side * (piece.boundRadius - 2), 6);
+      ctx.rotate(side * (0.28 + flap));
+      ctx.fillStyle = feverActive ? 'rgba(255, 240, 168, 0.86)' : 'rgba(255, 232, 180, 0.88)';
+      ctx.strokeStyle = feverActive ? '#cc8800' : 'rgba(148, 86, 26, 0.6)';
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.ellipse(side * 8.5, 0, 9.5, 5.2, 0, 0, TAU);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 精致圆锥立体小刺（在浅色桧木板上高对比深栗尖端 + 暖金过渡 + 柔和投影！）
     for (let i = 0; i < spikes; i++) {
       const a = (i / spikes) * TAU;
-      ctx.fillStyle = feverActive ? '#ffd95a' : i % 2 === 0 ? '#c4792a' : '#a8621c';
+      const x1 = Math.cos(a - 0.145) * baseR;
+      const y1 = Math.sin(a - 0.145) * baseR;
+      const xt = Math.cos(a) * tipR;
+      const yt = Math.sin(a) * tipR;
+      const x2 = Math.cos(a + 0.145) * baseR;
+      const y2 = Math.sin(a + 0.145) * baseR;
+
+      // 贴板轻影
+      ctx.fillStyle = 'rgba(56, 30, 10, 0.18)';
       ctx.beginPath();
-      ctx.moveTo(Math.cos(a - 0.14) * baseR, Math.sin(a - 0.14) * baseR);
-      ctx.lineTo(Math.cos(a) * tipR, Math.sin(a) * tipR);
-      ctx.lineTo(Math.cos(a + 0.14) * baseR, Math.sin(a + 0.14) * baseR);
+      ctx.moveTo(x1 + 1.5, y1 + 2.5);
+      ctx.lineTo(xt + 1.5, yt + 2.5);
+      ctx.lineTo(x2 + 1.5, y2 + 2.5);
       ctx.closePath();
       ctx.fill();
+
+      const sg = ctx.createLinearGradient(x1, y1, xt, yt);
+      if (feverActive) {
+        sg.addColorStop(0, '#d98200');
+        sg.addColorStop(0.65, '#ffd452');
+        sg.addColorStop(1, '#fff5b8');
+      } else {
+        sg.addColorStop(0, i % 2 === 0 ? '#c47b2b' : '#b0691e');
+        sg.addColorStop(0.55, '#e8a648');
+        sg.addColorStop(1, '#7a3410');
+      }
+      ctx.fillStyle = sg;
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.quadraticCurveTo((x1 + xt) * 0.5, (y1 + yt) * 0.5, xt, yt);
+      ctx.quadraticCurveTo((x2 + xt) * 0.5, (y2 + yt) * 0.5, x2, y2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = feverActive ? 'rgba(255, 250, 210, 0.6)' : 'rgba(98, 44, 14, 0.42)';
+      ctx.lineWidth = 0.85;
+      ctx.stroke();
     }
     ctx.restore();
   }

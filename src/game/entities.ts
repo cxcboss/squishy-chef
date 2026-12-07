@@ -17,6 +17,7 @@ import {
   segmentsIntersect,
 } from './math';
 import {
+  createEggPolygon,
   createFlutedBasePolygon,
   createOvalPolygon,
   createPillowPolygon,
@@ -47,6 +48,8 @@ export function buildRecipePolygon(recipeId: FoodId): PolyVertex[] {
       return createOvalPolygon(r.rx, r.ry, 28);
     case 'oval':
       return createOvalPolygon(r.rx, r.ry, 28);
+    case 'egg':
+      return createEggPolygon(r.rx, r.ry, 28);
     case 'fluted':
       return createFlutedBasePolygon(r.rx, r.ry, 28);
     case 'wedge':
@@ -152,35 +155,41 @@ export function createFoodEntities(
   const tentacles: Tentacle[] = [];
   if (recipe.isOctopus) {
     const count = recipe.tentacleCount ?? 6;
-    const totalLen = (recipe.tentacleLength ?? 64) * demoScale;
-    const segCount = recipe.isBoss ? 9 : 8;
-    const baseRadius = (recipe.isBoss ? 15.2 : 11.8) * demoScale;
+    const totalLen = (recipe.tentacleLength ?? 106) * demoScale;
+    const segCount = recipe.isBoss ? 13 : 12;
+    const baseRadius = (recipe.isBoss ? 14.0 : 10.6) * demoScale;
 
     for (let i = 0; i < count; i++) {
       let baseAngle: number;
       if (count === 6) {
-        const spread = [-0.26, 0.24, 0.76, Math.PI - 0.76, Math.PI - 0.24, Math.PI + 0.26];
+        // 6 条修长灵活触手：两侧舒展 + 下方优雅撇开，绝不挡脸且超级好切！
+        const spread = [-0.36, 0.22, 0.88, Math.PI - 0.88, Math.PI - 0.22, Math.PI + 0.36];
         baseAngle = spread[i];
       } else {
-        baseAngle = (i / count) * TAU + 0.22;
+        baseAngle = (i / count) * TAU + 0.26;
       }
       const worldAngle = angle + baseAngle;
-      const attachX = x + Math.cos(worldAngle) * (recipe.rx * demoScale * 0.7);
-      const attachY = y + Math.sin(worldAngle) * (recipe.ry * demoScale * 0.7);
+      const attachX = x + Math.cos(worldAngle) * (recipe.rx * demoScale * 0.66);
+      const attachY = y + Math.sin(worldAngle) * (recipe.ry * demoScale * 0.66);
       const step = totalLen / (segCount - 1);
 
       const nodes: TentacleNode[] = [];
+      const curlSign = i < count * 0.5 ? (i % 2 === 0 ? -1 : 1) : i % 2 === 0 ? 1 : -1;
       for (let s = 0; s < segCount; s++) {
         const t = s / (segCount - 1);
-        const curve = Math.sin(t * Math.PI * 1.15) * (i % 2 === 0 ? 1 : -1) * 10;
+        // 优美 S 弯 + 末端俏皮小卷勾！
+        const sWave = Math.sin(t * Math.PI * 1.45) * curlSign * (13 * demoScale);
+        const tipHook = t > 0.68 ? Math.pow((t - 0.68) / 0.32, 2) * curlSign * (11 * demoScale) : 0;
         const perpX = -Math.sin(worldAngle);
         const perpY = Math.cos(worldAngle);
+        const backPull = t > 0.78 ? Math.pow((t - 0.78) / 0.22, 2) * (7 * demoScale) : 0;
         nodes.push({
-          x: attachX + Math.cos(worldAngle) * step * s + perpX * curve,
-          y: attachY + Math.sin(worldAngle) * step * s + perpY * curve,
+          x: attachX + Math.cos(worldAngle) * (step * s - backPull) + perpX * (sWave + tipHook),
+          y: attachY + Math.sin(worldAngle) * (step * s - backPull) + perpY * (sWave + tipHook),
           vx: 0,
           vy: 0,
-          radius: baseRadius * (1 - t * 0.64),
+          // 从饱满软肉根部流畅收细到纤巧卷须尖端
+          radius: baseRadius * Math.pow(1 - t * 0.76, 1.05),
         });
       }
 
@@ -188,7 +197,7 @@ export function createFoodEntities(
       tentacles.push({
         id: nextTentacleId++,
         baseAngle,
-        baseDist: 0.7,
+        baseDist: 0.66,
         phase: (i / count) * TAU + randRange(-0.2, 0.2),
         detached: false,
         gripX: tip.x,
@@ -467,19 +476,23 @@ export function trySlicePiece(
     Math.min(split.positive.area, split.negative.area) /
     Math.max(split.positive.area, split.negative.area);
 
-  // 沿切口中心分布 5 个拉丝锚点（供芝士烤年糕实时连接两半）
+  // 沿切口中心分布 5 个有机错位拉丝锚点（避免等距平行像木梯子！）
   const strandAnchors: Array<{ aLocal: Vec2; bLocal: Vec2 }> = [];
   const ux = ldx / lLen;
   const uy = ldy / lLen;
-  const span = split.cutLength * 0.36;
+  const span = split.cutLength * 0.34;
   const strandCount = recipe.cutEffects.cheeseStretch?.strandCount ?? 0;
   for (let i = 0; i < strandCount; i++) {
-    const t = strandCount === 1 ? 0 : (i / (strandCount - 1)) * 2 - 1;
-    const px = split.cutMidpoint.x + ux * span * t;
-    const py = split.cutMidpoint.y + uy * span * t;
+    const baseT = strandCount === 1 ? 0 : (i / (strandCount - 1)) * 2 - 1;
+    const tA = clamp(baseT + randRange(-0.18, 0.18), -0.95, 0.95);
+    const tB = clamp(baseT + randRange(-0.24, 0.24), -0.95, 0.95);
+    const ax = split.cutMidpoint.x + ux * span * tA;
+    const ay = split.cutMidpoint.y + uy * span * tA;
+    const bx = split.cutMidpoint.x + ux * span * tB;
+    const by = split.cutMidpoint.y + uy * span * tB;
     strandAnchors.push({
-      aLocal: { x: px - split.positive.centroid.x, y: py - split.positive.centroid.y },
-      bLocal: { x: px - split.negative.centroid.x, y: py - split.negative.centroid.y },
+      aLocal: { x: ax - split.positive.centroid.x, y: ay - split.positive.centroid.y },
+      bLocal: { x: bx - split.negative.centroid.x, y: by - split.negative.centroid.y },
     });
   }
 
@@ -936,10 +949,10 @@ export function stepTentaclePhysics(
   if (nodes.length === 0) return;
 
   const restStep = host?.isTitleDemo
-    ? 10.8
+    ? 11.4
     : host && FOOD_RECIPES[host.recipeId].isBoss
-      ? 10.4
-      : 9.0;
+      ? 10.6
+      : 9.6;
 
   if (!tentacle.detached && host && !host.serving) {
     const recipe = FOOD_RECIPES[host.recipeId];
@@ -981,15 +994,27 @@ export function stepTentaclePhysics(
     for (let i = 1; i < nodes.length; i++) {
       const n = nodes[i];
       const t = i / Math.max(1, nodes.length - 1);
+      const curlSign = tentacle.id % 2 === 0 ? 1 : -1;
       const wave =
-        Math.sin(time * speedMult + tentacle.phase - i * 0.62) *
-        (11 + t * 17) *
-        (host.mood === 'ouch' ? 1.45 : tentacle.gripActive ? 0.45 : 1);
-      const curl = Math.sin(t * Math.PI * 0.85) * 6 * (tentacle.id % 2 === 0 ? 1 : -1);
-      const targetX = attachX + dirX * restStep * i + perpX * (wave + curl);
-      const targetY = attachY + dirY * restStep * i + perpY * (wave + curl);
+        Math.sin(time * speedMult + tentacle.phase - i * 0.52) *
+        (10 + t * 23) *
+        (host.mood === 'ouch' ? 1.4 : tentacle.gripActive ? 0.42 : 1);
+      // 优雅 S 弯 + 末端自然小卷勾（长触角灵动可爱的灵魂！）
+      const sCurve = Math.sin(t * Math.PI * 1.35) * 11 * curlSign;
+      const tipHook = t > 0.66 ? Math.pow((t - 0.66) / 0.34, 1.8) * 14 * curlSign : 0;
+      const backPull = t > 0.76 ? Math.pow((t - 0.76) / 0.24, 1.8) * 9 : 0;
+      const targetX = clamp(
+        attachX + dirX * (restStep * i - backPull) + perpX * (wave + sCurve + tipHook),
+        WORLD.board.x + 14,
+        WORLD.board.x + WORLD.board.w - 14
+      );
+      const targetY = clamp(
+        attachY + dirY * (restStep * i - backPull) + perpY * (wave + sCurve + tipHook),
+        WORLD.board.y + 16,
+        WORLD.board.y + WORLD.board.h - 16
+      );
 
-      const springK = 52 - t * 14;
+      const springK = 48 - t * 14;
       n.vx += (targetX - n.x) * springK * dt;
       n.vy += (targetY - n.y) * springK * dt;
 

@@ -154,7 +154,7 @@ export interface FoodRecipe {
   description: string;
   sound: SoundMaterial;
   finish: SurfaceFinish;
-  shape: 'circle' | 'roundedRect' | 'wedge' | 'fluted' | 'oval' | 'pillow' | 'shrimp_arc';
+  shape: 'circle' | 'roundedRect' | 'wedge' | 'fluted' | 'oval' | 'egg' | 'pillow' | 'shrimp_arc';
   /** 顶面相对底面的收窄比例（<1 形成真实圆台/穹顶，告别硬边圆柱！） */
   topTaper: number;
   /** 是否以饱满球面穹顶方式过渡侧壁与顶面 */

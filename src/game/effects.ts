@@ -566,6 +566,8 @@ export class EffectsManager {
       const anc = anchors[i];
       const wa = pieceLocalToWorld(pieceA, anc.aLocal.x, anc.aLocal.y);
       const wb = pieceLocalToWorld(pieceB, anc.bLocal.x, anc.bLocal.y);
+      // 强弱错落：中间 2 根饱满主拉丝，两侧纤细游丝，自然下垂不再像木梯子！
+      const isMain = i === 1 || i === 2 || (anchors.length <= 2 && i === 0);
       this.cheeseStrands.push({
         id: nextStrandId++,
         pieceAId: pieceA.id,
@@ -574,10 +576,10 @@ export class EffectsManager {
         localAy: anc.aLocal.y,
         localBx: anc.bLocal.x,
         localBy: anc.bLocal.y,
-        color: config.color,
-        baseWidth: randRange(4.4, 7.6),
-        maxLen: config.maxLen * randRange(0.84, 1.18),
-        sag: randRange(4, 14),
+        color: isMain ? '#fff5c4' : '#fffbe6',
+        baseWidth: isMain ? randRange(6.2, 9.2) : randRange(2.4, 4.4),
+        maxLen: config.maxLen * (isMain ? randRange(1.02, 1.24) : randRange(0.76, 1.02)),
+        sag: isMain ? randRange(8, 19) : randRange(-6, 22),
         snapped: false,
         snapT: 0,
         lastAx: wa.x,

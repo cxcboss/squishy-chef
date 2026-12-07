@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   createDomePolygon,
+  createEggPolygon,
   createOvalPolygon,
   createPillowPolygon,
   createRoundedRectPolygon,
@@ -56,6 +57,7 @@ describe('polygon geometry & arbitrary slicing', () => {
       createPillowPolygon(56, 40, 28),
       createShrimpArcPolygon(64, 44, 28),
       createDomePolygon(48, 46, 26),
+      createEggPolygon(45, 34, 28),
     ];
 
     for (const poly of shapes) {
@@ -138,6 +140,10 @@ describe('soft-body physics, top-shear wobble & octopus tentacle slicing', () =>
     resetEntityIds();
     const { piece, tentacles } = createFoodEntities('octopus', 4, 215, 420, { angle: 0 });
     expect(tentacles.length).toBe(6);
+    expect(tentacles[0].nodes.length).toBe(12);
+    const { tentacles: bossTentacles } = createFoodEntities('boss_octopus', 5, 215, 420, { angle: 0 });
+    expect(bossTentacles.length).toBe(8);
+    expect(bossTentacles[0].nodes.length).toBe(13);
 
     const target = tentacles[0];
     target.cutCooldown = 0;
